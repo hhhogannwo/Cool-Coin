@@ -5,6 +5,10 @@
 // Not connected to live consensus validation.
 
 #include <consensus/hybrid_auth.h>
+#include <consensus/hybrid_bond_auth.h>
+#include <consensus/hybrid_event_envelope.h>
+#include <consensus/hybrid_height_ledger.h>
+#include <consensus/hybrid_owner_proof.h>
 #include <consensus/hybrid_utxo.h>
 #include <primitives/transaction.h>
 
@@ -65,6 +69,59 @@ inline bool VerifyExitAuthorizationSignature(
 {
     return owner.IsFullyValid() &&
            owner.Verify(digest, signature);
+}
+
+
+// EXPERIMENTAL: Verify EXIT authority against the trusted parent ledger
+// and original bonded UTXO. The parent ledger must represent the actual
+// parent block; the digest must bind a canonical unsigned transaction.
+inline bool VerifyExitIntentOwner(
+    const CCoinsView& view,
+    const HeightStakeLedger& parent_ledger,
+    const StakeEnvelope& intent,
+    const CPubKey& owner,
+    const std::vector<unsigned char>& signature,
+    const uint256& digest,
+    uint32_t tip_height)
+{
+    if (intent.intent != StakeIntent::EXIT ||
+        !owner.IsFullyValid() ||
+        !owner.IsCompressed() ||
+        intent.validator_id != Hash160(owner)) {
+        return false;
+    }
+
+    const std::string validator_id = intent.validator_id.GetHex();
+    const auto& records = parent_ledger.Records();
+    const auto record = records.find(validator_id);
+
+    if (record == records.end() ||
+        record->second.phase != BondPhase::BONDED ||
+        record->second.outpoint.txid != intent.outpoint.txid ||
+        record->second.outpoint.vout != intent.outpoint.vout ||
+        !parent_ledger.IsLocked(intent.outpoint)) {
+        return false;
+    }
+
+    const auto evidence =
+        InspectStakeOutpoint(view, intent.outpoint, tip_height);
+
+    if (!evidence.unspent ||
+        evidence.confirmations < PROPOSED_MIN_CONFIRMATIONS) {
+        return false;
+    }
+
+    Coin coin;
+    const COutPoint outpoint(
+        Txid::FromUint256(intent.outpoint.txid),
+        intent.outpoint.vout);
+
+    if (!view.GetCoin(outpoint, coin) || coin.IsSpent()) {
+        return false;
+    }
+
+    return VerifyP2WPKHRegistration(
+        coin.out, owner, digest, signature);
 }
 
 } // namespace Consensus::Hybrid

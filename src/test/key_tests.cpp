@@ -1160,6 +1160,137 @@ BOOST_AUTO_TEST_CASE(hybrid_bond_parent_utxo_owner)
 }
 
 
+
+BOOST_AUTO_TEST_CASE(hybrid_exit_ownership_security)
+{
+    using namespace Consensus::Hybrid;
+
+    CCoinsView base;
+    CCoinsViewCache cache(&base);
+
+    CKey owner;
+    owner.MakeNewKey(true);
+
+    CKey attacker;
+    attacker.MakeNewKey(true);
+
+    const CPubKey owner_pub = owner.GetPubKey();
+    const CPubKey attacker_pub = attacker.GetPubKey();
+
+    StakeEnvelope intent;
+    intent.intent = StakeIntent::EXIT;
+    intent.validator_id = Hash160(owner_pub);
+    intent.outpoint.txid.begin()[0] = 0xA7;
+    intent.outpoint.vout = 0;
+
+    const COutPoint outpoint{
+        Txid::FromUint256(intent.outpoint.txid),
+        intent.outpoint.vout
+    };
+
+    CTxOut deposit;
+    deposit.nValue = 2000 * COIN;
+    deposit.scriptPubKey = CScript() << OP_0 <<
+        std::vector<unsigned char>(
+            intent.validator_id.begin(),
+            intent.validator_id.end());
+
+    cache.AddCoin(
+        outpoint,
+        Coin(std::move(deposit), 100, false),
+        false);
+
+    uint256 genesis;
+    genesis.begin()[0] = 0x41;
+
+    uint256 tx_hash;
+    tx_hash.begin()[0] = 0x52;
+
+    uint256 nonce;
+    nonce.begin()[0] = 0x63;
+
+    const std::string validator = intent.validator_id.GetHex();
+
+    const uint256 digest = ExitAuthorizationDigest(
+        genesis,
+        tx_hash,
+        validator,
+        intent.outpoint,
+        200,
+        nonce);
+
+    std::vector<unsigned char> signature;
+    BOOST_REQUIRE(owner.Sign(digest, signature));
+
+    // Build trusted parent state: the stake is bonded at height 200.
+    HeightStakeLedger parent_ledger;
+    uint256 parent_block;
+    uint256 bond_block;
+    parent_block.SetNull();
+    bond_block.begin()[0] = 0x70;
+
+    StakeEvent bond_event;
+    bond_event.type = StakeEventType::BOND;
+    bond_event.validator = intent.validator_id.GetHex();
+    bond_event.outpoint = intent.outpoint;
+    bond_event.committed = 2000 * COIN;
+
+    HeightBlockUndo ledger_undo;
+    BOOST_REQUIRE(parent_ledger.Apply(
+        parent_block, bond_block, 100, {bond_event}, ledger_undo));
+
+    parent_block = bond_block;
+    for (uint32_t height = 101; height <= 200; ++height) {
+        uint256 next_block;
+        next_block.begin()[0] = static_cast<unsigned char>(height & 0xff);
+        next_block.begin()[1] = static_cast<unsigned char>((height >> 8) & 0xff);
+        if (next_block == parent_block) next_block.begin()[2] = 0x01;
+
+        BOOST_REQUIRE(parent_ledger.Apply(
+            parent_block, next_block, height, {}, ledger_undo));
+        parent_block = next_block;
+    }
+
+    BOOST_REQUIRE(parent_ledger.IsBonded(intent.validator_id.GetHex()));
+    BOOST_REQUIRE(parent_ledger.IsLocked(intent.outpoint));
+
+    // The registered owner can authorize EXIT against bonded parent state.
+    BOOST_CHECK(VerifyExitIntentOwner(
+        cache, parent_ledger, intent, owner_pub, signature, digest, 200));
+
+    // Another key cannot authorize EXIT for the registered owner.
+    BOOST_CHECK(!VerifyExitIntentOwner(
+        cache, parent_ledger, intent, attacker_pub, signature, digest, 200));
+
+    // A signature for another message must not be accepted.
+    uint256 wrong_digest = digest;
+    wrong_digest.begin()[0] ^= 0x01;
+
+    BOOST_CHECK(!VerifyExitIntentOwner(
+        cache, parent_ledger, intent, owner_pub, signature, wrong_digest, 200));
+
+    // The validator identifier must match the owner's public key.
+    intent.validator_id.begin()[0] ^= 0x01;
+
+    BOOST_CHECK(!VerifyExitIntentOwner(
+        cache, parent_ledger, intent, owner_pub, signature, digest, 200));
+
+    intent.validator_id = Hash160(owner_pub);
+
+    // A BOND marker cannot be used as an EXIT authorization.
+    intent.intent = StakeIntent::BOND;
+
+    BOOST_CHECK(!VerifyExitIntentOwner(
+        cache, parent_ledger, intent, owner_pub, signature, digest, 200));
+
+    intent.intent = StakeIntent::EXIT;
+
+    // The stake must meet the minimum confirmation requirement.
+    BOOST_CHECK(!VerifyExitIntentOwner(
+        cache, parent_ledger, intent, owner_pub, signature, digest, 198));
+}
+
+
 BOOST_AUTO_TEST_CASE(hybrid_bond_transaction_preflight)
 {
     using namespace Consensus::Hybrid;
