@@ -1161,6 +1161,104 @@ BOOST_AUTO_TEST_CASE(hybrid_bond_parent_utxo_owner)
 
 
 
+BOOST_AUTO_TEST_CASE(hybrid_height_bond_all_phases)
+{
+    using namespace Consensus::Hybrid;
+
+    for (const BondPhase phase : {
+             BondPhase::PENDING,
+             BondPhase::BONDED,
+             BondPhase::EXIT_PENDING}) {
+        HeightBond original;
+        original.outpoint.txid.begin()[0] = 0xA5;
+        original.outpoint.vout = 3;
+        original.phase = phase;
+        original.eligible_height = 50000;
+        original.withdraw_height = 50144;
+        original.committed = 1000 * COIN;
+
+        DataStream stream{};
+        stream << original;
+
+        HeightBond restored;
+        stream >> restored;
+
+        BOOST_CHECK(restored.outpoint.txid == original.outpoint.txid);
+        BOOST_CHECK_EQUAL(restored.outpoint.vout, original.outpoint.vout);
+        BOOST_CHECK(restored.phase == phase);
+        BOOST_CHECK_EQUAL(restored.eligible_height, original.eligible_height);
+        BOOST_CHECK_EQUAL(restored.withdraw_height, original.withdraw_height);
+        BOOST_CHECK_EQUAL(restored.committed, original.committed);
+        BOOST_CHECK(stream.empty());
+    }
+}
+
+BOOST_AUTO_TEST_CASE(hybrid_height_bond_invalid_phase)
+{
+    using namespace Consensus::Hybrid;
+
+    HeightBond original;
+    original.outpoint.txid.begin()[0] = 0xA5;
+    original.outpoint.vout = 3;
+    original.phase = static_cast<BondPhase>(255);
+    original.eligible_height = 50000;
+    original.withdraw_height = 50144;
+    original.committed = 1000 * COIN;
+
+    DataStream stream{};
+    stream << original;
+
+    HeightBond restored;
+    BOOST_CHECK_THROW(stream >> restored, std::ios_base::failure);
+}
+
+BOOST_AUTO_TEST_CASE(hybrid_height_bond_serialization)
+{
+    using namespace Consensus::Hybrid;
+
+    HeightBond original;
+    original.outpoint.txid.begin()[0] = 0xA5;
+    original.outpoint.vout = 3;
+    original.phase = BondPhase::BONDED;
+    original.eligible_height = 50000;
+    original.withdraw_height = 50144;
+    original.committed = 1000 * COIN;
+
+    DataStream stream{};
+    stream << original;
+
+    HeightBond restored;
+    stream >> restored;
+
+    BOOST_CHECK(restored.outpoint.txid == original.outpoint.txid);
+    BOOST_CHECK_EQUAL(restored.outpoint.vout, original.outpoint.vout);
+    BOOST_CHECK(restored.phase == original.phase);
+    BOOST_CHECK_EQUAL(restored.eligible_height, original.eligible_height);
+    BOOST_CHECK_EQUAL(restored.withdraw_height, original.withdraw_height);
+    BOOST_CHECK_EQUAL(restored.committed, original.committed);
+    BOOST_CHECK(stream.empty());
+}
+
+BOOST_AUTO_TEST_CASE(hybrid_stake_outpoint_serialization)
+{
+    using namespace Consensus::Hybrid;
+
+    StakeOutpoint original;
+    original.txid.begin()[0] = 0xA5;
+    original.txid.begin()[31] = 0x5A;
+    original.vout = 42;
+
+    DataStream stream{};
+    stream << original;
+
+    StakeOutpoint restored;
+    stream >> restored;
+
+    BOOST_CHECK(restored.txid == original.txid);
+    BOOST_CHECK_EQUAL(restored.vout, original.vout);
+    BOOST_CHECK(stream.empty());
+}
+
 BOOST_AUTO_TEST_CASE(hybrid_exit_ownership_security)
 {
     using namespace Consensus::Hybrid;

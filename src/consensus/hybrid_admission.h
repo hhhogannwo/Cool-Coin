@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <map>
 #include <set>
+#include <serialize.h>
 #include <string>
 #include <utility>
 
@@ -22,6 +23,11 @@ namespace Consensus::Hybrid {
 struct StakeOutpoint {
     uint256 txid;
     uint32_t vout{0};
+
+    SERIALIZE_METHODS(StakeOutpoint, obj)
+    {
+        READWRITE(obj.txid, obj.vout);
+    }
     bool operator==(const StakeOutpoint& other) const
     {
         return txid == other.txid && vout == other.vout;

@@ -21,6 +21,23 @@ struct HeightBond {
     uint32_t eligible_height{0};
     uint32_t withdraw_height{0};
     CAmount committed{0};
+
+    SERIALIZE_METHODS(HeightBond, obj)
+    {
+        uint8_t phase = static_cast<uint8_t>(obj.phase);
+        READWRITE(
+            obj.outpoint,
+            phase,
+            obj.eligible_height,
+            obj.withdraw_height,
+            obj.committed);
+        if constexpr (std::is_same_v<Operation, ActionUnserialize>) {
+            if (phase > static_cast<uint8_t>(BondPhase::EXIT_PENDING)) {
+                throw std::ios_base::failure("Invalid hybrid bond phase");
+            }
+            obj.phase = static_cast<BondPhase>(phase);
+        }
+    }
 };
 struct HeightBlockUndo {
     uint256 previous_tip;
