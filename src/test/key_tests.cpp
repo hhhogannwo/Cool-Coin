@@ -1,3 +1,4 @@
+#include <consensus/hybrid_stake_db.h>
 // Copyright (c) 2012-2022 The CoolCoin developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -2610,6 +2611,73 @@ BOOST_AUTO_TEST_CASE(hybrid_ledger_reward_redistribution_after_exit)
     BOOST_CHECK_EQUAL(after.validators[0].reward, POS_SUBSIDY);
     BOOST_CHECK_EQUAL(after.distributed, POS_SUBSIDY);
     BOOST_CHECK_EQUAL(after.undistributed, 0);
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_stake_db_undo_roundtrip)
+{
+    Consensus::Hybrid::HybridStakeDB db({
+        .path = "hybrid-stake-test",
+        .cache_bytes = 1 << 20,
+        .memory_only = true,
+        .wipe_data = false,
+        .obfuscate = false
+    });
+
+    uint256 block;
+    block.SetHex("1234");
+
+    Consensus::Hybrid::HeightBlockUndo original;
+    original.block = block;
+    original.previous_height = 100;
+    original.previous_initialized = true;
+
+    BOOST_CHECK(db.WriteUndo(block, original));
+
+    Consensus::Hybrid::HeightBlockUndo restored;
+    BOOST_CHECK(db.ReadUndo(block, restored));
+
+    BOOST_CHECK(restored.block == original.block);
+    BOOST_CHECK_EQUAL(restored.previous_height, 100U);
+    BOOST_CHECK(restored.previous_initialized);
+
+    BOOST_CHECK(db.EraseUndo(block));
+    BOOST_CHECK(!db.ReadUndo(block, restored));
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_stake_db_invalid_undo)
+{
+    Consensus::Hybrid::HybridStakeDB db({
+        .path = "hybrid-stake-invalid-test",
+        .cache_bytes = 1 << 20,
+        .memory_only = true,
+        .wipe_data = false,
+        .obfuscate = false
+    });
+
+    uint256 block;
+    block.SetHex("1234");
+
+    uint256 different_block;
+    different_block.SetHex("5678");
+
+    Consensus::Hybrid::HeightBlockUndo undo;
+    undo.block = block;
+
+    BOOST_CHECK(!db.WriteUndo(uint256{}, undo));
+    BOOST_CHECK(!db.WriteUndo(different_block, undo));
+
+    Consensus::Hybrid::HeightBlockUndo restored;
+    BOOST_CHECK(!db.ReadUndo(block, restored));
+    BOOST_CHECK(!db.ReadUndo(different_block, restored));
+
+    BOOST_CHECK(db.WriteUndo(block, undo));
+    BOOST_CHECK(db.ReadUndo(block, restored));
+    BOOST_CHECK(restored.block == block);
+
+    BOOST_CHECK(db.EraseUndo(block));
+    BOOST_CHECK(!db.ReadUndo(block, restored));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
