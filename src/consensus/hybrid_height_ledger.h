@@ -46,6 +46,17 @@ struct HeightBlockUndo {
     bool previous_initialized{false};
     std::map<std::string, HeightBond> previous_bonds;
     std::set<StakeOutpoint> previous_claims;
+
+    SERIALIZE_METHODS(HeightBlockUndo, obj)
+    {
+        READWRITE(
+            obj.previous_tip,
+            obj.block,
+            obj.previous_height,
+            obj.previous_initialized,
+            obj.previous_bonds,
+            obj.previous_claims);
+    }
 };
 
 class HeightStakeLedger {

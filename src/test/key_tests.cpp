@@ -1161,6 +1161,53 @@ BOOST_AUTO_TEST_CASE(hybrid_bond_parent_utxo_owner)
 
 
 
+BOOST_AUTO_TEST_CASE(hybrid_height_block_undo_serialization)
+{
+    using namespace Consensus::Hybrid;
+
+    HeightBlockUndo original;
+    original.previous_tip.begin()[0] = 0x11;
+    original.block.begin()[0] = 0x22;
+    original.previous_height = 50000;
+    original.previous_initialized = true;
+
+    HeightBond bond;
+    bond.outpoint.txid.begin()[0] = 0x33;
+    bond.outpoint.vout = 7;
+    bond.phase = BondPhase::BONDED;
+    bond.eligible_height = 50000;
+    bond.withdraw_height = 50144;
+    bond.committed = 1000 * COIN;
+
+    original.previous_bonds.emplace("validator-A", bond);
+    original.previous_claims.insert(bond.outpoint);
+
+    DataStream stream{};
+    stream << original;
+
+    HeightBlockUndo restored;
+    stream >> restored;
+
+    BOOST_CHECK(restored.previous_tip == original.previous_tip);
+    BOOST_CHECK(restored.block == original.block);
+    BOOST_CHECK_EQUAL(restored.previous_height, original.previous_height);
+    BOOST_CHECK_EQUAL(restored.previous_initialized, original.previous_initialized);
+
+    BOOST_REQUIRE_EQUAL(restored.previous_bonds.size(), 1U);
+    const auto it = restored.previous_bonds.find("validator-A");
+    BOOST_REQUIRE(it != restored.previous_bonds.end());
+
+    BOOST_CHECK(it->second.outpoint == bond.outpoint);
+    BOOST_CHECK(it->second.phase == bond.phase);
+    BOOST_CHECK_EQUAL(it->second.eligible_height, bond.eligible_height);
+    BOOST_CHECK_EQUAL(it->second.withdraw_height, bond.withdraw_height);
+    BOOST_CHECK_EQUAL(it->second.committed, bond.committed);
+
+    BOOST_REQUIRE_EQUAL(restored.previous_claims.size(), 1U);
+    BOOST_CHECK(restored.previous_claims.count(bond.outpoint) == 1);
+    BOOST_CHECK(stream.empty());
+}
+
 BOOST_AUTO_TEST_CASE(hybrid_height_bond_all_phases)
 {
     using namespace Consensus::Hybrid;
