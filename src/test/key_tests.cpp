@@ -2681,3 +2681,47 @@ BOOST_AUTO_TEST_CASE(hybrid_stake_db_invalid_undo)
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+
+BOOST_AUTO_TEST_CASE(hybrid_height_stake_snapshot_serialization)
+{
+    Consensus::Hybrid::HeightStakeSnapshot original;
+
+    original.tip.SetHex("1234");
+    original.height = 50000;
+    original.initialized = true;
+
+    Consensus::Hybrid::StakeOutpoint outpoint;
+    outpoint.txid.SetHex("5678");
+    outpoint.vout = 2;
+
+    Consensus::Hybrid::HeightBond bond;
+    bond.outpoint = outpoint;
+    bond.phase = Consensus::Hybrid::BondPhase::BONDED;
+    bond.eligible_height = 49900;
+    bond.withdraw_height = 0;
+    bond.committed = 1000 * COIN;
+
+    original.bonds.emplace("validator-test", bond);
+    original.claims.insert(outpoint);
+
+    DataStream stream{};
+    stream << original;
+
+    Consensus::Hybrid::HeightStakeSnapshot restored;
+    stream >> restored;
+
+    BOOST_CHECK(restored.tip == original.tip);
+    BOOST_CHECK_EQUAL(restored.height, original.height);
+    BOOST_CHECK(restored.initialized);
+    BOOST_CHECK_EQUAL(restored.bonds.size(), 1U);
+    BOOST_CHECK_EQUAL(restored.claims.size(), 1U);
+
+    const auto& recovered = restored.bonds.at("validator-test");
+
+    BOOST_CHECK(recovered.outpoint == outpoint);
+    BOOST_CHECK(recovered.phase == Consensus::Hybrid::BondPhase::BONDED);
+    BOOST_CHECK_EQUAL(recovered.eligible_height, 49900U);
+    BOOST_CHECK_EQUAL(recovered.committed, 1000 * COIN);
+    BOOST_CHECK(restored.claims.count(outpoint) == 1);
+}

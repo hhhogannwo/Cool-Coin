@@ -59,6 +59,27 @@ struct HeightBlockUndo {
     }
 };
 
+
+// Experimental serialized snapshot of the height-aware staking ledger.
+// Persistence and consensus integration are not yet implemented.
+struct HeightStakeSnapshot {
+    uint256 tip;
+    uint32_t height{0};
+    bool initialized{false};
+    std::map<std::string, HeightBond> bonds;
+    std::set<StakeOutpoint> claims;
+
+    SERIALIZE_METHODS(HeightStakeSnapshot, obj)
+    {
+        READWRITE(
+            obj.tip,
+            obj.height,
+            obj.initialized,
+            obj.bonds,
+            obj.claims);
+    }
+};
+
 class HeightStakeLedger {
 public:
     // Height zero may be used as the first fixture block.
