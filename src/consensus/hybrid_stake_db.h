@@ -41,6 +41,11 @@ public:
     bool WriteSnapshot(const HeightStakeSnapshot& snapshot)
     {
         if (!snapshot.initialized || snapshot.tip.IsNull()) return false;
+
+        // Validate the complete snapshot before database storage.
+        HeightStakeLedger validator;
+        if (!validator.Restore(snapshot)) return false;
+
         return db_.Write(uint8_t{'s'}, snapshot);
     }
 

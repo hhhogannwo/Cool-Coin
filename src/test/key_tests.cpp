@@ -2922,3 +2922,228 @@ BOOST_AUTO_TEST_CASE(hybrid_height_ledger_snapshot_bonded)
     BOOST_CHECK(ledger.Snapshot().claims.empty());
     BOOST_CHECK(!ledger.IsLocked(outpoint));
 }
+
+
+BOOST_AUTO_TEST_CASE(hybrid_height_snapshot_restore)
+{
+    using namespace Consensus::Hybrid;
+
+    HeightStakeSnapshot original;
+    original.tip.SetHex("1234");
+    original.height = 50000;
+    original.initialized = true;
+
+    StakeOutpoint outpoint;
+    outpoint.txid.SetHex("5678");
+    outpoint.vout = 2;
+
+    HeightBond bond;
+    bond.outpoint = outpoint;
+    bond.phase = BondPhase::BONDED;
+    bond.eligible_height = 49900;
+    bond.withdraw_height = 0;
+    bond.committed = 1000 * COIN;
+
+    original.bonds.emplace("validator-test", bond);
+    original.claims.insert(outpoint);
+
+    HeightStakeLedger ledger;
+
+    BOOST_REQUIRE(ledger.Restore(original));
+    BOOST_CHECK(ledger.Tip() == original.tip);
+    BOOST_CHECK(ledger.IsLocked(outpoint));
+    BOOST_CHECK(ledger.IsBonded("validator-test"));
+    BOOST_CHECK(!ledger.CanWithdraw("validator-test", 50000));
+
+    const auto restored = ledger.Snapshot();
+
+    BOOST_CHECK(restored.initialized);
+    BOOST_CHECK(restored.tip == original.tip);
+    BOOST_CHECK_EQUAL(restored.height, 50000U);
+    BOOST_REQUIRE_EQUAL(restored.bonds.size(), 1U);
+    BOOST_CHECK(restored.claims == original.claims);
+
+    const auto& recovered = restored.bonds.at("validator-test");
+
+    BOOST_CHECK(recovered.outpoint == outpoint);
+    BOOST_CHECK(recovered.phase == BondPhase::BONDED);
+    BOOST_CHECK_EQUAL(recovered.committed, 1000 * COIN);
+    BOOST_CHECK_EQUAL(recovered.eligible_height, 49900U);
+    BOOST_CHECK_EQUAL(recovered.withdraw_height, 0U);
+
+    uint256 next_block;
+    next_block.SetHex("9999");
+
+    HeightBlockUndo undo;
+
+    BOOST_CHECK(!ledger.Apply(original.tip, next_block,
+                             50002, {}, undo));
+
+    BOOST_REQUIRE(ledger.Apply(original.tip, next_block,
+                              50001, {}, undo));
+
+    BOOST_CHECK_EQUAL(ledger.Snapshot().height, 50001U);
+    BOOST_CHECK(ledger.Tip() == next_block);
+    BOOST_CHECK(ledger.IsLocked(outpoint));
+
+    BOOST_REQUIRE(ledger.Disconnect(undo));
+    BOOST_CHECK(ledger.Tip() == original.tip);
+    BOOST_CHECK_EQUAL(ledger.Snapshot().height, 50000U);
+    BOOST_CHECK(ledger.IsBonded("validator-test"));
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_height_snapshot_restore_atomicity)
+{
+    using namespace Consensus::Hybrid;
+
+    HeightStakeSnapshot valid;
+    valid.tip.SetHex("1234");
+    valid.height = 50000;
+    valid.initialized = true;
+
+    StakeOutpoint outpoint;
+    outpoint.txid.SetHex("5678");
+    outpoint.vout = 2;
+
+    HeightBond bond;
+    bond.outpoint = outpoint;
+    bond.phase = BondPhase::BONDED;
+    bond.eligible_height = 49900;
+    bond.committed = 1000 * COIN;
+
+    valid.bonds.emplace("validator-test", bond);
+    valid.claims.insert(outpoint);
+
+    HeightStakeLedger ledger;
+    BOOST_REQUIRE(ledger.Restore(valid));
+
+    DataStream baseline{};
+    baseline << ledger.Snapshot();
+
+    auto reject = [&](const HeightStakeSnapshot& invalid) {
+        BOOST_CHECK(!ledger.Restore(invalid));
+
+        DataStream current{};
+        current << ledger.Snapshot();
+
+        BOOST_CHECK_EQUAL_COLLECTIONS(
+            baseline.begin(), baseline.end(),
+            current.begin(), current.end());
+
+        BOOST_CHECK(ledger.IsLocked(outpoint));
+        BOOST_CHECK(ledger.IsBonded("validator-test"));
+    };
+
+    auto invalid = valid;
+    invalid.initialized = false;
+    reject(invalid);
+
+    invalid = valid;
+    invalid.tip.SetNull();
+    reject(invalid);
+
+    invalid = valid;
+    invalid.claims.clear();
+    reject(invalid);
+
+    invalid = valid;
+    invalid.bonds.at("validator-test").committed = 999 * COIN;
+    reject(invalid);
+
+    invalid = valid;
+    invalid.bonds.emplace("duplicate-validator", bond);
+    reject(invalid);
+
+    invalid = valid;
+    invalid.bonds.at("validator-test").eligible_height = 50001;
+    reject(invalid);
+
+    invalid = valid;
+    invalid.bonds.at("validator-test").withdraw_height = 50144;
+    reject(invalid);
+
+    invalid = valid;
+    invalid.bonds.at("validator-test").phase =
+        static_cast<BondPhase>(255);
+    reject(invalid);
+
+    invalid = valid;
+    invalid.bonds.at("validator-test").outpoint.txid.SetNull();
+    reject(invalid);
+
+    invalid = valid;
+    invalid.bonds.clear();
+    invalid.bonds.emplace("", bond);
+    reject(invalid);
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_stake_db_collateral_security)
+{
+    using namespace Consensus::Hybrid;
+
+    HybridStakeDB db({
+        .path = "hybrid-collateral-security-test",
+        .cache_bytes = 1 << 20,
+        .memory_only = true,
+        .wipe_data = false,
+        .obfuscate = false
+    });
+
+    HeightStakeSnapshot valid;
+    valid.tip.SetHex("1234");
+    valid.height = 50000;
+    valid.initialized = true;
+
+    StakeOutpoint outpoint;
+    outpoint.txid.SetHex("5678");
+    outpoint.vout = 2;
+
+    HeightBond bond;
+    bond.outpoint = outpoint;
+    bond.phase = BondPhase::BONDED;
+    bond.eligible_height = 49900;
+    bond.committed = 1000 * COIN;
+
+    valid.bonds.emplace("validator-test", bond);
+    valid.claims.insert(outpoint);
+
+    BOOST_REQUIRE(db.WriteSnapshot(valid));
+
+    // Reject missing collateral.
+    auto invalid = valid;
+    invalid.claims.clear();
+    BOOST_CHECK(!db.WriteSnapshot(invalid));
+
+    // Reject insufficient stake.
+    invalid = valid;
+    invalid.bonds.at("validator-test").committed = 999 * COIN;
+    BOOST_CHECK(!db.WriteSnapshot(invalid));
+
+    // Reject duplicate collateral.
+    invalid = valid;
+    invalid.bonds.emplace("duplicate-validator", bond);
+    BOOST_CHECK(!db.WriteSnapshot(invalid));
+
+    // Reject an invalid validator identity.
+    invalid = valid;
+    invalid.bonds.clear();
+    invalid.bonds.emplace("", bond);
+    BOOST_CHECK(!db.WriteSnapshot(invalid));
+
+    // Confirm the original database state remains intact.
+    HeightStakeSnapshot restored;
+    BOOST_REQUIRE(db.ReadSnapshot(restored));
+
+    DataStream expected{};
+    DataStream actual{};
+
+    expected << valid;
+    actual << restored;
+
+    BOOST_REQUIRE_EQUAL(expected.size(), actual.size());
+    BOOST_CHECK_EQUAL_COLLECTIONS(
+        expected.begin(), expected.end(),
+        actual.begin(), actual.end());
+}

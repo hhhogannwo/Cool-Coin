@@ -197,6 +197,63 @@ public:
         return snapshot;
     }
 
+
+    // Experimental restoration of trusted staking snapshots.
+    // Structural validation does not establish chain authenticity.
+    bool Restore(const HeightStakeSnapshot& snapshot)
+    {
+        if (!snapshot.initialized || snapshot.tip.IsNull())
+            return false;
+
+        std::set<StakeOutpoint> derived;
+
+        for (const auto& [id, bond] : snapshot.bonds) {
+            if (id.empty() ||
+                bond.outpoint.txid.IsNull() ||
+                bond.committed < MINIMUM_STAKE ||
+                bond.committed > MAX_MONEY ||
+                !derived.insert(bond.outpoint).second)
+                return false;
+
+            switch (bond.phase) {
+            case BondPhase::PENDING:
+                if (bond.eligible_height <= snapshot.height ||
+                    bond.withdraw_height != 0)
+                    return false;
+                break;
+
+            case BondPhase::BONDED:
+                if (bond.eligible_height > snapshot.height ||
+                    bond.withdraw_height != 0)
+                    return false;
+                break;
+
+            case BondPhase::EXIT_PENDING:
+                if (bond.eligible_height > snapshot.height ||
+                    bond.withdraw_height <= bond.eligible_height)
+                    return false;
+                break;
+
+            default:
+                return false;
+            }
+        }
+
+        if (derived != snapshot.claims)
+            return false;
+
+        auto bonds = snapshot.bonds;
+        auto claims = snapshot.claims;
+
+        bonds_.swap(bonds);
+        claims_.swap(claims);
+        tip_ = snapshot.tip;
+        last_height_ = snapshot.height;
+        initialized_ = true;
+
+        return true;
+    }
+
     const uint256& Tip() const { return tip_; }
     const std::map<std::string, HeightBond>& Records() const { return bonds_; }
 
