@@ -3453,3 +3453,88 @@ BOOST_FIXTURE_TEST_CASE(hybrid_stake_db_disk_restart, BasicTestingSetup)
         BOOST_CHECK(!restored.IsLocked(event.outpoint));
     }
 }
+
+
+BOOST_FIXTURE_TEST_CASE(hybrid_stake_db_corrupted_snapshot, BasicTestingSetup)
+{
+    using namespace Consensus::Hybrid;
+
+    const fs::path path = m_path_root / "hybrid-corrupted-snapshot";
+    fs::create_directories(path);
+
+    const DBParams params{
+        .path = path,
+        .cache_bytes = 1 << 20,
+        .memory_only = false,
+        .wipe_data = false,
+        .obfuscate = false
+    };
+
+    HeightStakeSnapshot valid;
+    valid.tip.SetHex("1234");
+    valid.height = 50000;
+    valid.initialized = true;
+
+    {
+        HybridStakeDB db(params);
+        BOOST_REQUIRE(db.WriteSnapshot(valid));
+    }
+
+    HeightStakeSnapshot output;
+
+    {
+        HybridStakeDB db(params);
+        BOOST_REQUIRE(db.ReadSnapshot(output));
+    }
+
+    DataStream expected{};
+    expected << output;
+
+    auto invalid = valid;
+    invalid.tip.SetNull();
+
+    {
+        CDBWrapper raw(params);
+        BOOST_REQUIRE(raw.Write(uint8_t{'s'}, invalid, true));
+    }
+
+    {
+        HybridStakeDB db(params);
+        BOOST_CHECK(!db.ReadSnapshot(output));
+    }
+
+    DataStream actual{};
+    actual << output;
+
+    BOOST_REQUIRE_EQUAL(expected.size(), actual.size());
+
+    BOOST_CHECK_EQUAL_COLLECTIONS(
+        expected.begin(), expected.end(),
+        actual.begin(), actual.end());
+
+    {
+        CDBWrapper raw(params);
+        BOOST_REQUIRE(raw.Write(uint8_t{'s'}, uint8_t{1}, true));
+    }
+
+    {
+        HybridStakeDB db(params);
+        BOOST_CHECK(!db.ReadSnapshot(output));
+    }
+
+    DataStream after{};
+    after << output;
+
+    BOOST_REQUIRE_EQUAL(expected.size(), after.size());
+
+    BOOST_CHECK_EQUAL_COLLECTIONS(
+        expected.begin(), expected.end(),
+        after.begin(), after.end());
+
+    {
+        HybridStakeDB db(params);
+        BOOST_REQUIRE(db.WriteSnapshot(valid));
+        BOOST_REQUIRE(db.ReadSnapshot(output));
+        BOOST_CHECK(output.tip == valid.tip);
+    }
+}

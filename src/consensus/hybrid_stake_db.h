@@ -51,7 +51,18 @@ public:
 
     bool ReadSnapshot(HeightStakeSnapshot& snapshot) const
     {
-        return db_.Read(uint8_t{'s'}, snapshot);
+        HeightStakeSnapshot candidate;
+
+        if (!db_.Read(uint8_t{'s'}, candidate))
+            return false;
+
+        HeightStakeLedger validator;
+
+        if (!validator.Restore(candidate))
+            return false;
+
+        snapshot = std::move(candidate);
+        return true;
     }
 
     bool EraseSnapshot()
