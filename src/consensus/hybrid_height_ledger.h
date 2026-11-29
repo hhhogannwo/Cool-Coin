@@ -231,11 +231,20 @@ public:
                     return false;
                 break;
 
-            case BondPhase::EXIT_PENDING:
+            case BondPhase::EXIT_PENDING: {
                 if (bond.eligible_height > snapshot.height ||
-                    bond.withdraw_height <= bond.eligible_height)
+                    bond.withdraw_height < PROPOSED_UNBONDING_BLOCKS)
                     return false;
+
+                const uint32_t exit_height =
+                    bond.withdraw_height - PROPOSED_UNBONDING_BLOCKS;
+
+                if (exit_height <= bond.eligible_height ||
+                    exit_height > snapshot.height)
+                    return false;
+
                 break;
+            }
 
             default:
                 return false;

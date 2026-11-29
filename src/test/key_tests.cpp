@@ -4015,3 +4015,63 @@ BOOST_AUTO_TEST_CASE(hybrid_pending_confirmation_security)
 
     BOOST_REQUIRE(ledger.Restore(valid));
 }
+
+
+BOOST_AUTO_TEST_CASE(hybrid_withdrawal_snapshot_timing)
+{
+    using namespace Consensus::Hybrid;
+
+    HeightStakeSnapshot valid;
+    valid.tip.SetHex("1234");
+    valid.height = 50000;
+    valid.initialized = true;
+
+    HeightBond bond;
+    bond.outpoint.txid.SetHex("5678");
+    bond.outpoint.vout = 1;
+    bond.phase = BondPhase::EXIT_PENDING;
+    bond.committed = 1000 * COIN;
+    bond.eligible_height = 49900;
+    bond.withdraw_height =
+        50000 + PROPOSED_UNBONDING_BLOCKS;
+
+    valid.bonds.emplace("validator-test", bond);
+    valid.claims.insert(bond.outpoint);
+
+    HeightStakeLedger ledger;
+    BOOST_REQUIRE(ledger.Restore(valid));
+
+    BOOST_CHECK(ledger.IsLocked(bond.outpoint));
+
+    BOOST_CHECK(!ledger.CanWithdraw(
+        "validator-test", bond.withdraw_height - 1));
+
+    BOOST_CHECK(ledger.CanWithdraw(
+        "validator-test", bond.withdraw_height));
+
+    DataStream baseline{};
+    baseline << ledger.Snapshot();
+
+    auto reject = [&](uint32_t withdrawal_height) {
+        auto invalid = valid;
+        invalid.bonds.at("validator-test").withdraw_height =
+            withdrawal_height;
+
+        BOOST_CHECK(!ledger.Restore(invalid));
+
+        DataStream current{};
+        current << ledger.Snapshot();
+
+        BOOST_CHECK_EQUAL_COLLECTIONS(
+            baseline.begin(), baseline.end(),
+            current.begin(), current.end());
+    };
+
+    reject(0);
+    reject(PROPOSED_UNBONDING_BLOCKS - 1);
+    reject(49900 + PROPOSED_UNBONDING_BLOCKS);
+    reject(49899 + PROPOSED_UNBONDING_BLOCKS);
+    reject(50001 + PROPOSED_UNBONDING_BLOCKS);
+
+    BOOST_CHECK(ledger.IsLocked(bond.outpoint));
+}
