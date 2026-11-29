@@ -59,6 +59,45 @@ public:
         return db_.Erase(uint8_t{'s'});
     }
 
+
+    // Experimental atomic staking persistence.
+    // Caller must supply trusted, consensus-validated state.
+    bool WriteBlockState(const HeightStakeSnapshot& snapshot,
+                         const HeightBlockUndo& undo)
+    {
+        HeightStakeLedger validator;
+
+        if (!validator.Restore(snapshot))
+            return false;
+
+        if (snapshot.tip != undo.block)
+            return false;
+
+        if (!validator.Disconnect(undo))
+            return false;
+
+        if (undo.previous_initialized) {
+            HeightStakeLedger previous;
+            if (!previous.Restore(validator.Snapshot()))
+                return false;
+        } else {
+            if (!undo.previous_tip.IsNull() ||
+                undo.previous_height != 0 ||
+                !undo.previous_bonds.empty() ||
+                !undo.previous_claims.empty())
+                return false;
+        }
+
+        CDBBatch batch(db_);
+
+        batch.Write(uint8_t{'s'}, snapshot);
+        batch.Write(
+            std::make_pair(uint8_t{'u'}, undo.block),
+            undo);
+
+        return db_.WriteBatch(batch, true);
+    }
+
 private:
     CDBWrapper db_;
 };

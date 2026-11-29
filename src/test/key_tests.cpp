@@ -3147,3 +3147,148 @@ BOOST_AUTO_TEST_CASE(hybrid_stake_db_collateral_security)
         expected.begin(), expected.end(),
         actual.begin(), actual.end());
 }
+
+
+BOOST_AUTO_TEST_CASE(hybrid_stake_db_atomic_roundtrip)
+{
+    using namespace Consensus::Hybrid;
+
+    HybridStakeDB db({
+        .path = "hybrid-atomic-test",
+        .cache_bytes = 1 << 20,
+        .memory_only = true,
+        .wipe_data = false,
+        .obfuscate = false
+    });
+
+    HeightStakeLedger ledger;
+
+    uint256 block;
+    block.SetHex("1234");
+
+    StakeEvent event{};
+    event.type = StakeEventType::BOND;
+    event.validator = "atomic-validator";
+    event.outpoint.txid.SetHex("5678");
+    event.outpoint.vout = 1;
+    event.committed = 1000 * COIN;
+
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, block, 50000, {event}, undo));
+
+    const auto snapshot = ledger.Snapshot();
+
+    HeightStakeSnapshot recovered;
+    HeightBlockUndo recovered_undo;
+
+    BOOST_CHECK(!db.ReadSnapshot(recovered));
+    BOOST_CHECK(!db.ReadUndo(block, recovered_undo));
+
+    BOOST_REQUIRE(db.WriteBlockState(snapshot, undo));
+
+    BOOST_REQUIRE(db.ReadSnapshot(recovered));
+    BOOST_REQUIRE(db.ReadUndo(block, recovered_undo));
+
+    BOOST_CHECK(recovered.tip == block);
+    BOOST_CHECK_EQUAL(recovered.height, 50000U);
+    BOOST_CHECK(recovered.initialized);
+    BOOST_REQUIRE_EQUAL(recovered.bonds.size(), 1U);
+    BOOST_CHECK_EQUAL(recovered.claims.size(), 1U);
+
+    BOOST_CHECK(recovered_undo.block == block);
+    BOOST_CHECK(recovered_undo.previous_tip.IsNull());
+    BOOST_CHECK(!recovered_undo.previous_initialized);
+
+    HeightStakeLedger restored;
+
+    BOOST_REQUIRE(restored.Restore(recovered));
+    BOOST_CHECK(restored.IsLocked(event.outpoint));
+
+    BOOST_REQUIRE(restored.Disconnect(recovered_undo));
+    BOOST_CHECK(restored.Tip().IsNull());
+    BOOST_CHECK(!restored.IsLocked(event.outpoint));
+    BOOST_CHECK(restored.Records().empty());
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_stake_db_atomic_rejection)
+{
+    using namespace Consensus::Hybrid;
+
+    HybridStakeDB db({
+        .path = "hybrid-atomic-rejection-test",
+        .cache_bytes = 1 << 20,
+        .memory_only = true,
+        .wipe_data = false,
+        .obfuscate = false
+    });
+
+    HeightStakeLedger ledger;
+
+    uint256 first;
+    first.SetHex("1234");
+
+    uint256 second;
+    second.SetHex("5678");
+
+    HeightBlockUndo first_undo;
+    HeightBlockUndo second_undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, first, 50000, {}, first_undo));
+
+    const auto original = ledger.Snapshot();
+
+    BOOST_REQUIRE(db.WriteBlockState(original, first_undo));
+
+    BOOST_REQUIRE(ledger.Apply(
+        first, second, 50001, {}, second_undo));
+
+    const auto next = ledger.Snapshot();
+
+    // Reject mismatched block identity.
+    auto invalid_undo = second_undo;
+    invalid_undo.block = first;
+    BOOST_CHECK(!db.WriteBlockState(next, invalid_undo));
+
+    // Reject incorrect previous height.
+    invalid_undo = second_undo;
+    invalid_undo.previous_height = 49999;
+    BOOST_CHECK(!db.WriteBlockState(next, invalid_undo));
+
+    // Reject invalid previous state.
+    invalid_undo = second_undo;
+    invalid_undo.previous_tip.SetNull();
+    BOOST_CHECK(!db.WriteBlockState(next, invalid_undo));
+
+    // Reject invalid snapshot.
+    auto invalid_snapshot = next;
+    invalid_snapshot.initialized = false;
+    BOOST_CHECK(!db.WriteBlockState(
+        invalid_snapshot, second_undo));
+
+    // Verify original database state remains intact.
+    HeightStakeSnapshot recovered;
+    HeightBlockUndo recovered_undo;
+
+    BOOST_REQUIRE(db.ReadSnapshot(recovered));
+    BOOST_CHECK(recovered.tip == first);
+    BOOST_CHECK_EQUAL(recovered.height, 50000U);
+    BOOST_CHECK(recovered.bonds.empty());
+    BOOST_CHECK(recovered.claims.empty());
+
+    BOOST_REQUIRE(db.ReadUndo(first, recovered_undo));
+    BOOST_CHECK(recovered_undo.block == first);
+    BOOST_CHECK(!db.ReadUndo(second, recovered_undo));
+
+    // Verify a valid subsequent update succeeds.
+    BOOST_REQUIRE(db.WriteBlockState(next, second_undo));
+    BOOST_REQUIRE(db.ReadSnapshot(recovered));
+    BOOST_CHECK(recovered.tip == second);
+    BOOST_CHECK_EQUAL(recovered.height, 50001U);
+
+    BOOST_REQUIRE(db.ReadUndo(second, recovered_undo));
+    BOOST_CHECK(recovered_undo.previous_tip == first);
+}
