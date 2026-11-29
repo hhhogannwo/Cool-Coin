@@ -74,6 +74,19 @@ struct BIP9Deployment {
 struct Params {
     uint256 hashGenesisBlock;
     int nSubsidyHalvingInterval;
+
+    // Experimental hybrid activation.
+    // Negative height means disabled.
+    int nHybridActivationHeight{-1};
+
+    bool IsHybridActive(int height) const
+    {
+        return height >= 0 &&
+               nHybridActivationHeight >= 0 &&
+               height >= nHybridActivationHeight;
+    }
+
+
     /**
      * Hashes of blocks that
      * - are known to be consensus valid, and

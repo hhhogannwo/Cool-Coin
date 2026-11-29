@@ -1,3 +1,4 @@
+#include <consensus/params.h>
 
 #ifndef WIN32
 #include <sys/types.h>
@@ -3881,3 +3882,29 @@ BOOST_FIXTURE_TEST_CASE(hybrid_stake_db_crash_recovery, BasicTestingSetup)
     BOOST_CHECK(!recovered.ReadUndo(block, restored_undo));
 }
 #endif
+
+
+BOOST_AUTO_TEST_CASE(hybrid_activation_boundary)
+{
+    Consensus::Params params{};
+
+    BOOST_CHECK_EQUAL(params.nHybridActivationHeight, -1);
+    BOOST_CHECK(!params.IsHybridActive(0));
+    BOOST_CHECK(!params.IsHybridActive(50000));
+    BOOST_CHECK(!params.IsHybridActive(1000000));
+
+    params.nHybridActivationHeight = 50000;
+
+    BOOST_CHECK(!params.IsHybridActive(-1));
+    BOOST_CHECK(!params.IsHybridActive(49998));
+    BOOST_CHECK(!params.IsHybridActive(49999));
+    BOOST_CHECK(params.IsHybridActive(50000));
+    BOOST_CHECK(params.IsHybridActive(50001));
+    BOOST_CHECK(params.IsHybridActive(1000000));
+
+    params.nHybridActivationHeight = 0;
+
+    BOOST_CHECK(!params.IsHybridActive(-1));
+    BOOST_CHECK(params.IsHybridActive(0));
+    BOOST_CHECK(params.IsHybridActive(1));
+}
