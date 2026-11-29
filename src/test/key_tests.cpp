@@ -3620,3 +3620,171 @@ BOOST_AUTO_TEST_CASE(hybrid_stake_db_parent_security)
     BOOST_REQUIRE(db.ReadUndo(second, recovered_undo));
     BOOST_CHECK(recovered_undo.previous_tip == first);
 }
+
+
+BOOST_AUTO_TEST_CASE(hybrid_stake_db_persistent_rollback)
+{
+    using namespace Consensus::Hybrid;
+
+    HybridStakeDB db({
+        .path = "hybrid-rollback-test",
+        .cache_bytes = 1 << 20,
+        .memory_only = true,
+        .wipe_data = false,
+        .obfuscate = false
+    });
+
+    HeightStakeLedger ledger;
+
+    uint256 first;
+    first.SetHex("1234");
+
+    uint256 second;
+    second.SetHex("5678");
+
+    StakeEvent event{};
+    event.type = StakeEventType::BOND;
+    event.validator = "rollback-validator";
+    event.outpoint.txid.SetHex("abcd");
+    event.outpoint.vout = 1;
+    event.committed = 1000 * COIN;
+
+    HeightBlockUndo first_undo;
+    HeightBlockUndo second_undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, first, 50000, {}, first_undo));
+
+    const auto original = ledger.Snapshot();
+
+    BOOST_REQUIRE(db.WriteBlockState(
+        original, first_undo));
+
+    BOOST_REQUIRE(ledger.Apply(
+        first, second, 50001, {event}, second_undo));
+
+    BOOST_REQUIRE(db.WriteBlockState(
+        ledger.Snapshot(), second_undo));
+
+    HeightStakeSnapshot recovered;
+    HeightBlockUndo recovered_undo;
+
+    BOOST_REQUIRE(db.ReadSnapshot(recovered));
+    BOOST_CHECK(recovered.tip == second);
+    BOOST_CHECK_EQUAL(recovered.claims.size(), 1U);
+
+    BOOST_CHECK(!db.DisconnectBlockState(first));
+
+    BOOST_REQUIRE(db.DisconnectBlockState(second));
+
+    BOOST_REQUIRE(db.ReadSnapshot(recovered));
+    BOOST_CHECK(recovered.tip == first);
+    BOOST_CHECK_EQUAL(recovered.height, 50000U);
+    BOOST_CHECK(recovered.bonds.empty());
+    BOOST_CHECK(recovered.claims.empty());
+
+    BOOST_CHECK(!db.ReadUndo(second, recovered_undo));
+    BOOST_REQUIRE(db.ReadUndo(first, recovered_undo));
+
+    BOOST_CHECK(!db.DisconnectBlockState(second));
+
+    BOOST_REQUIRE(db.DisconnectBlockState(first));
+
+    BOOST_CHECK(!db.ReadSnapshot(recovered));
+    BOOST_CHECK(!db.ReadUndo(first, recovered_undo));
+
+    BOOST_CHECK(!db.DisconnectBlockState(first));
+}
+
+
+BOOST_FIXTURE_TEST_CASE(hybrid_stake_db_disk_rollback, BasicTestingSetup)
+{
+    using namespace Consensus::Hybrid;
+
+    const fs::path path = m_path_root / "hybrid-disk-rollback";
+    fs::create_directories(path);
+
+    const DBParams params{
+        .path = path,
+        .cache_bytes = 1 << 20,
+        .memory_only = false,
+        .wipe_data = false,
+        .obfuscate = false
+    };
+
+    HeightStakeLedger ledger;
+
+    uint256 first;
+    first.SetHex("1234");
+
+    uint256 second;
+    second.SetHex("5678");
+
+    StakeEvent event{};
+    event.type = StakeEventType::BOND;
+    event.validator = "disk-rollback-validator";
+    event.outpoint.txid.SetHex("abcd");
+    event.outpoint.vout = 1;
+    event.committed = 1000 * COIN;
+
+    HeightBlockUndo first_undo;
+    HeightBlockUndo second_undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, first, 50000, {event}, first_undo));
+
+    {
+        HybridStakeDB db(params);
+
+        BOOST_REQUIRE(db.WriteBlockState(
+            ledger.Snapshot(), first_undo));
+
+        BOOST_REQUIRE(ledger.Apply(
+            first, second, 50001, {}, second_undo));
+
+        BOOST_REQUIRE(db.WriteBlockState(
+            ledger.Snapshot(), second_undo));
+    }
+
+    {
+        HybridStakeDB db(params);
+
+        HeightStakeSnapshot snapshot;
+
+        BOOST_REQUIRE(db.ReadSnapshot(snapshot));
+        BOOST_CHECK(snapshot.tip == second);
+
+        BOOST_REQUIRE(db.DisconnectBlockState(second));
+    }
+
+    {
+        HybridStakeDB db(params);
+
+        HeightStakeSnapshot snapshot;
+        HeightBlockUndo undo;
+
+        BOOST_REQUIRE(db.ReadSnapshot(snapshot));
+
+        BOOST_CHECK(snapshot.tip == first);
+        BOOST_CHECK_EQUAL(snapshot.height, 50000U);
+        BOOST_CHECK_EQUAL(snapshot.bonds.size(), 1U);
+        BOOST_CHECK_EQUAL(snapshot.claims.size(), 1U);
+        BOOST_CHECK_EQUAL(snapshot.claims.count(event.outpoint), 1U);
+
+        BOOST_CHECK(!db.ReadUndo(second, undo));
+        BOOST_REQUIRE(db.ReadUndo(first, undo));
+
+        BOOST_REQUIRE(db.DisconnectBlockState(first));
+    }
+
+    {
+        HybridStakeDB db(params);
+
+        HeightStakeSnapshot snapshot;
+        HeightBlockUndo undo;
+
+        BOOST_CHECK(!db.ReadSnapshot(snapshot));
+        BOOST_CHECK(!db.ReadUndo(first, undo));
+        BOOST_CHECK(!db.ReadUndo(second, undo));
+    }
+}

@@ -140,6 +140,58 @@ public:
         return db_.WriteBatch(batch, true);
     }
 
+
+    // Experimental persistent rollback.
+    // Requires a single writer and trusted chainstate.
+    bool DisconnectBlockState(const uint256& block)
+    {
+        if (block.IsNull())
+            return false;
+
+        HeightStakeSnapshot current;
+
+        if (!ReadSnapshot(current) || current.tip != block)
+            return false;
+
+        HeightBlockUndo undo;
+
+        if (!ReadUndo(block, undo) || undo.block != block)
+            return false;
+
+        HeightStakeLedger ledger;
+
+        if (!ledger.Restore(current))
+            return false;
+
+        if (!ledger.Disconnect(undo))
+            return false;
+
+        const auto previous = ledger.Snapshot();
+
+        CDBBatch batch(db_);
+
+        if (previous.initialized) {
+            HeightStakeLedger validator;
+
+            if (!validator.Restore(previous))
+                return false;
+
+            batch.Write(uint8_t{'s'}, previous);
+        } else {
+            if (!previous.tip.IsNull() ||
+                previous.height != 0 ||
+                !previous.bonds.empty() ||
+                !previous.claims.empty())
+                return false;
+
+            batch.Erase(uint8_t{'s'});
+        }
+
+        batch.Erase(std::make_pair(uint8_t{'u'}, block));
+
+        return db_.WriteBatch(batch, true);
+    }
+
 private:
     CDBWrapper db_;
 };
