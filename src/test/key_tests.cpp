@@ -2830,3 +2830,95 @@ BOOST_AUTO_TEST_CASE(hybrid_stake_db_invalid_snapshot)
     BOOST_CHECK(db.EraseSnapshot());
     BOOST_CHECK(!db.ReadSnapshot(restored));
 }
+
+
+BOOST_AUTO_TEST_CASE(hybrid_height_ledger_snapshot_export)
+{
+    using namespace Consensus::Hybrid;
+
+    HeightStakeLedger ledger;
+
+    const auto initial = ledger.Snapshot();
+
+    BOOST_CHECK(initial.tip.IsNull());
+    BOOST_CHECK_EQUAL(initial.height, 0U);
+    BOOST_CHECK(!initial.initialized);
+    BOOST_CHECK(initial.bonds.empty());
+    BOOST_CHECK(initial.claims.empty());
+
+    uint256 block;
+    block.SetHex("1234");
+
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(uint256{}, block, 50000, {}, undo));
+
+    const auto active = ledger.Snapshot();
+
+    BOOST_CHECK(active.tip == block);
+    BOOST_CHECK_EQUAL(active.height, 50000U);
+    BOOST_CHECK(active.initialized);
+    BOOST_CHECK(active.bonds.empty());
+    BOOST_CHECK(active.claims.empty());
+
+    BOOST_REQUIRE(ledger.Disconnect(undo));
+
+    const auto restored = ledger.Snapshot();
+
+    BOOST_CHECK(restored.tip.IsNull());
+    BOOST_CHECK_EQUAL(restored.height, 0U);
+    BOOST_CHECK(!restored.initialized);
+    BOOST_CHECK(restored.bonds.empty());
+    BOOST_CHECK(restored.claims.empty());
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_height_ledger_snapshot_bonded)
+{
+    using namespace Consensus::Hybrid;
+
+    HeightStakeLedger ledger;
+
+    uint256 block;
+    block.SetHex("1234");
+
+    StakeOutpoint outpoint;
+    outpoint.txid.SetHex("5678");
+    outpoint.vout = 1;
+
+    StakeEvent event{};
+    event.type = StakeEventType::BOND;
+    event.validator = "snapshot-validator";
+    event.outpoint = outpoint;
+    event.committed = 1000 * COIN;
+
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, block, 50000, {event}, undo));
+
+    const auto snapshot = ledger.Snapshot();
+
+    BOOST_CHECK(snapshot.initialized);
+    BOOST_CHECK(snapshot.tip == block);
+    BOOST_CHECK_EQUAL(snapshot.height, 50000U);
+    BOOST_REQUIRE_EQUAL(snapshot.bonds.size(), 1U);
+    BOOST_CHECK_EQUAL(snapshot.claims.size(), 1U);
+
+    const auto& bond =
+        snapshot.bonds.at("snapshot-validator");
+
+    BOOST_CHECK(bond.outpoint == outpoint);
+    BOOST_CHECK_EQUAL(bond.committed, 1000 * COIN);
+    BOOST_CHECK_EQUAL(bond.eligible_height,
+        50000U + PROPOSED_MIN_CONFIRMATIONS);
+    BOOST_CHECK_EQUAL(bond.withdraw_height, 0U);
+    BOOST_CHECK_EQUAL(snapshot.claims.count(outpoint), 1U);
+    BOOST_CHECK(ledger.IsLocked(outpoint));
+
+    BOOST_REQUIRE(ledger.Disconnect(undo));
+
+    BOOST_CHECK(ledger.Snapshot().bonds.empty());
+    BOOST_CHECK(ledger.Snapshot().claims.empty());
+    BOOST_CHECK(!ledger.IsLocked(outpoint));
+}

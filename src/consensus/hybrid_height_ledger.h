@@ -184,6 +184,19 @@ public:
         return it != bonds_.end() && it->second.phase == BondPhase::EXIT_PENDING &&
                height >= it->second.withdraw_height;
     }
+
+    // Export experimental staking ledger state.
+    HeightStakeSnapshot Snapshot() const
+    {
+        HeightStakeSnapshot snapshot;
+        snapshot.tip = tip_;
+        snapshot.height = last_height_;
+        snapshot.initialized = initialized_;
+        snapshot.bonds = bonds_;
+        snapshot.claims = claims_;
+        return snapshot;
+    }
+
     const uint256& Tip() const { return tip_; }
     const std::map<std::string, HeightBond>& Records() const { return bonds_; }
 
