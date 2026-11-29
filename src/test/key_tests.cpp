@@ -1,3 +1,10 @@
+
+#ifndef WIN32
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 #include <consensus/hybrid_stake_db.h>
 // Copyright (c) 2012-2022 The CoolCoin developers
 // Distributed under the MIT software license, see the accompanying
@@ -3788,3 +3795,89 @@ BOOST_FIXTURE_TEST_CASE(hybrid_stake_db_disk_rollback, BasicTestingSetup)
         BOOST_CHECK(!db.ReadUndo(second, undo));
     }
 }
+
+
+#ifndef WIN32
+BOOST_FIXTURE_TEST_CASE(hybrid_stake_db_crash_recovery, BasicTestingSetup)
+{
+    using namespace Consensus::Hybrid;
+
+    const fs::path path = m_path_root / "hybrid-crash-recovery";
+    fs::create_directories(path);
+
+    const DBParams params{
+        .path = path,
+        .cache_bytes = 1 << 20,
+        .memory_only = false,
+        .wipe_data = false,
+        .obfuscate = false
+    };
+
+    HeightStakeLedger ledger;
+
+    uint256 block;
+    block.SetHex("1234");
+
+    StakeEvent event{};
+    event.type = StakeEventType::BOND;
+    event.validator = "crash-test-validator";
+    event.outpoint.txid.SetHex("abcd");
+    event.outpoint.vout = 1;
+    event.committed = 1000 * COIN;
+
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, block, 50000, {event}, undo));
+
+    const auto expected = ledger.Snapshot();
+
+    const pid_t child = fork();
+    BOOST_REQUIRE(child >= 0);
+
+    if (child == 0) {
+        try {
+            HybridStakeDB db(params);
+
+            if (!db.WriteBlockState(expected, undo))
+                _exit(2);
+
+            // Exit without database destructors.
+            _exit(0);
+        } catch (...) {
+            _exit(3);
+        }
+    }
+
+    int status = 0;
+
+    BOOST_REQUIRE_EQUAL(waitpid(child, &status, 0), child);
+    BOOST_REQUIRE(WIFEXITED(status));
+    BOOST_REQUIRE_EQUAL(WEXITSTATUS(status), 0);
+
+    HybridStakeDB recovered(params);
+
+    HeightStakeSnapshot snapshot;
+    HeightBlockUndo restored_undo;
+
+    BOOST_REQUIRE(recovered.ReadSnapshot(snapshot));
+    BOOST_REQUIRE(recovered.ReadUndo(block, restored_undo));
+
+    BOOST_CHECK(snapshot.tip == block);
+    BOOST_CHECK_EQUAL(snapshot.height, 50000U);
+    BOOST_REQUIRE_EQUAL(snapshot.bonds.size(), 1U);
+    BOOST_CHECK_EQUAL(snapshot.claims.size(), 1U);
+    BOOST_CHECK_EQUAL(snapshot.claims.count(event.outpoint), 1U);
+
+    BOOST_CHECK_EQUAL(
+        snapshot.bonds.at(event.validator).committed,
+        1000 * COIN);
+
+    BOOST_CHECK(restored_undo.block == block);
+
+    BOOST_REQUIRE(recovered.DisconnectBlockState(block));
+
+    BOOST_CHECK(!recovered.ReadSnapshot(snapshot));
+    BOOST_CHECK(!recovered.ReadUndo(block, restored_undo));
+}
+#endif
