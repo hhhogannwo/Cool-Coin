@@ -3908,3 +3908,53 @@ BOOST_AUTO_TEST_CASE(hybrid_activation_boundary)
     BOOST_CHECK(params.IsHybridActive(0));
     BOOST_CHECK(params.IsHybridActive(1));
 }
+
+
+BOOST_AUTO_TEST_CASE(hybrid_height_null_collateral_rejection)
+{
+    using namespace Consensus::Hybrid;
+
+    HeightStakeLedger ledger;
+
+    uint256 first;
+    first.SetHex("1234");
+
+    uint256 next;
+    next.SetHex("5678");
+
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, first, 50000, {}, undo));
+
+    StakeEvent event{};
+    event.type = StakeEventType::BOND;
+    event.validator = "null-collateral-validator";
+    event.committed = 1000 * COIN;
+    event.outpoint.txid.SetNull();
+    event.outpoint.vout = 0;
+
+    DataStream before{};
+    before << ledger.Snapshot();
+
+    BOOST_CHECK(!ledger.Apply(
+        first, next, 50001, {event}, undo));
+
+    DataStream after{};
+    after << ledger.Snapshot();
+
+    BOOST_CHECK_EQUAL_COLLECTIONS(
+        before.begin(), before.end(),
+        after.begin(), after.end());
+
+    BOOST_CHECK(ledger.Tip() == first);
+    BOOST_CHECK(ledger.Records().empty());
+    BOOST_CHECK(!ledger.IsLocked(event.outpoint));
+
+    event.outpoint.txid.SetHex("9999");
+
+    BOOST_REQUIRE(ledger.Apply(
+        first, next, 50001, {event}, undo));
+
+    BOOST_CHECK(ledger.IsLocked(event.outpoint));
+}

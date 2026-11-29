@@ -95,7 +95,8 @@ public:
             auto it = bonds.find(event.validator);
             switch (event.type) {
             case StakeEventType::BOND:
-                if (event.committed < MINIMUM_STAKE ||
+                if (event.outpoint.txid.IsNull() ||
+                    event.committed < MINIMUM_STAKE ||
                     event.committed > MAX_MONEY ||
                     it != bonds.end() || claims.count(event.outpoint) ||
                     height > UINT32_MAX - PROPOSED_MIN_CONFIRMATIONS) return false;
