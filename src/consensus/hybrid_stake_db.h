@@ -8,6 +8,7 @@
 #include <consensus/hybrid_height_ledger.h>
 #include <dbwrapper.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -98,6 +99,36 @@ public:
                 !undo.previous_claims.empty())
                 return false;
         }
+
+
+        // Reject stale updates and mismatched parent state.
+        HeightStakeSnapshot stored_parent;
+
+        if (undo.previous_initialized) {
+            if (!ReadSnapshot(stored_parent))
+                return false;
+
+            DataStream expected{};
+            DataStream actual{};
+
+            expected << validator.Snapshot();
+            actual << stored_parent;
+
+            if (expected.size() != actual.size())
+                return false;
+
+            if (!std::equal(expected.begin(),
+                            expected.end(),
+                            actual.begin()))
+                return false;
+        } else {
+            if (db_.Exists(uint8_t{'s'}))
+                return false;
+        }
+
+        // Never overwrite an existing block undo record.
+        if (db_.Exists(std::make_pair(uint8_t{'u'}, undo.block)))
+            return false;
 
         CDBBatch batch(db_);
 

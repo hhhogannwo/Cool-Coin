@@ -3538,3 +3538,85 @@ BOOST_FIXTURE_TEST_CASE(hybrid_stake_db_corrupted_snapshot, BasicTestingSetup)
         BOOST_CHECK(output.tip == valid.tip);
     }
 }
+
+
+BOOST_AUTO_TEST_CASE(hybrid_stake_db_parent_security)
+{
+    using namespace Consensus::Hybrid;
+
+    HybridStakeDB db({
+        .path = "hybrid-parent-security-test",
+        .cache_bytes = 1 << 20,
+        .memory_only = true,
+        .wipe_data = false,
+        .obfuscate = false
+    });
+
+    HeightStakeLedger ledger;
+
+    uint256 first, second, third;
+    first.SetHex("1001");
+    second.SetHex("1002");
+    third.SetHex("1003");
+
+    StakeEvent event{};
+    event.type = StakeEventType::BOND;
+    event.validator = "parent-validator";
+    event.outpoint.txid.SetHex("2001");
+    event.outpoint.vout = 1;
+    event.committed = 1000 * COIN;
+
+    HeightBlockUndo undo1, undo2, undo3;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, first, 50000, {event}, undo1));
+
+    const auto snapshot1 = ledger.Snapshot();
+
+    BOOST_REQUIRE(db.WriteBlockState(snapshot1, undo1));
+
+    // Reject duplicate initialization.
+    BOOST_CHECK(!db.WriteBlockState(snapshot1, undo1));
+
+    BOOST_REQUIRE(ledger.Apply(
+        first, second, 50001, {}, undo2));
+
+    const auto snapshot2 = ledger.Snapshot();
+
+    // Reject altered parent collateral.
+    auto forged = undo2;
+    forged.previous_bonds.at(
+        "parent-validator").committed += COIN;
+
+    BOOST_CHECK(!db.WriteBlockState(snapshot2, forged));
+
+    HeightStakeSnapshot recovered;
+    HeightBlockUndo recovered_undo;
+
+    BOOST_REQUIRE(db.ReadSnapshot(recovered));
+    BOOST_CHECK(recovered.tip == first);
+    BOOST_CHECK(!db.ReadUndo(second, recovered_undo));
+
+    // Accept the legitimate update.
+    BOOST_REQUIRE(db.WriteBlockState(snapshot2, undo2));
+
+    // Reject replay of older states.
+    BOOST_CHECK(!db.WriteBlockState(snapshot1, undo1));
+    BOOST_CHECK(!db.WriteBlockState(snapshot2, undo2));
+
+    BOOST_REQUIRE(ledger.Apply(
+        second, third, 50002, {}, undo3));
+
+    const auto snapshot3 = ledger.Snapshot();
+
+    BOOST_REQUIRE(db.WriteBlockState(snapshot3, undo3));
+
+    BOOST_REQUIRE(db.ReadSnapshot(recovered));
+    BOOST_CHECK(recovered.tip == third);
+    BOOST_CHECK_EQUAL(recovered.height, 50002U);
+    BOOST_CHECK_EQUAL(recovered.bonds.at(
+        "parent-validator").committed, 1000 * COIN);
+
+    BOOST_REQUIRE(db.ReadUndo(second, recovered_undo));
+    BOOST_CHECK(recovered_undo.previous_tip == first);
+}
