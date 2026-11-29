@@ -2199,6 +2199,13 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
     const auto time_start{SteadyClock::now()};
     const CChainParams& params{m_chainman.GetParams()};
 
+    // Temporary experimental safeguard.
+    // Hybrid consensus must not activate before integration is complete.
+    if (params.GetConsensus().IsHybridActive(pindex->nHeight)) {
+        return state.Error("Hybrid consensus integration incomplete");
+    }
+
+
     // Check it again in case a previous version let a bad block in
     // NOTE: We don't currently (re-)invoke ContextualCheckBlock() or
     // ContextualCheckBlockHeader() here. This means that if we add a new
