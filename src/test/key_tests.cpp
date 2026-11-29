@@ -3378,3 +3378,78 @@ BOOST_FIXTURE_TEST_CASE(hybrid_stake_db_disk_reopen, BasicTestingSetup)
         BOOST_CHECK(!recovered.IsLocked(outpoint));
     }
 }
+
+
+BOOST_FIXTURE_TEST_CASE(hybrid_stake_db_disk_restart, BasicTestingSetup)
+{
+    using namespace Consensus::Hybrid;
+
+    const fs::path path = m_path_root / "hybrid-stake-restart";
+    fs::create_directories(path);
+
+    const DBParams params{
+        .path = path,
+        .cache_bytes = 1 << 20,
+        .memory_only = false,
+        .wipe_data = false,
+        .obfuscate = false
+    };
+
+    HeightStakeLedger ledger;
+
+    uint256 block;
+    block.SetHex("1234");
+
+    StakeEvent event{};
+    event.type = StakeEventType::BOND;
+    event.validator = "restart-validator";
+    event.outpoint.txid.SetHex("5678");
+    event.outpoint.vout = 1;
+    event.committed = 1000 * COIN;
+
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, block, 50000, {event}, undo));
+
+    const auto snapshot = ledger.Snapshot();
+
+    {
+        HybridStakeDB db(params);
+        BOOST_REQUIRE(db.WriteBlockState(snapshot, undo));
+    }
+
+    // Reopen the database after destroying the original instance.
+    {
+        HybridStakeDB db(params);
+
+        HeightStakeSnapshot recovered;
+        HeightBlockUndo recovered_undo;
+
+        BOOST_REQUIRE(db.ReadSnapshot(recovered));
+        BOOST_REQUIRE(db.ReadUndo(block, recovered_undo));
+
+        BOOST_CHECK(recovered.tip == block);
+        BOOST_CHECK_EQUAL(recovered.height, 50000U);
+        BOOST_CHECK(recovered.initialized);
+
+        BOOST_REQUIRE_EQUAL(recovered.bonds.size(), 1U);
+        BOOST_CHECK_EQUAL(recovered.claims.size(), 1U);
+
+        const auto& bond = recovered.bonds.at("restart-validator");
+
+        BOOST_CHECK_EQUAL(bond.committed, 1000 * COIN);
+        BOOST_CHECK(bond.outpoint == event.outpoint);
+        BOOST_CHECK(recovered_undo.block == block);
+
+        HeightStakeLedger restored;
+
+        BOOST_REQUIRE(restored.Restore(recovered));
+        BOOST_CHECK(restored.IsLocked(event.outpoint));
+
+        BOOST_REQUIRE(restored.Disconnect(recovered_undo));
+        BOOST_CHECK(restored.Tip().IsNull());
+        BOOST_CHECK(restored.Records().empty());
+        BOOST_CHECK(!restored.IsLocked(event.outpoint));
+    }
+}
