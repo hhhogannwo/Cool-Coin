@@ -36,6 +36,24 @@ public:
         return db_.Erase(std::make_pair(uint8_t{'u'}, block));
     }
 
+
+    // Experimental snapshot storage. Not connected to production chainstate.
+    bool WriteSnapshot(const HeightStakeSnapshot& snapshot)
+    {
+        if (!snapshot.initialized || snapshot.tip.IsNull()) return false;
+        return db_.Write(uint8_t{'s'}, snapshot);
+    }
+
+    bool ReadSnapshot(HeightStakeSnapshot& snapshot) const
+    {
+        return db_.Read(uint8_t{'s'}, snapshot);
+    }
+
+    bool EraseSnapshot()
+    {
+        return db_.Erase(uint8_t{'s'});
+    }
+
 private:
     CDBWrapper db_;
 };

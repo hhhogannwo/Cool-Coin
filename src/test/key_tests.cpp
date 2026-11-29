@@ -2725,3 +2725,108 @@ BOOST_AUTO_TEST_CASE(hybrid_height_stake_snapshot_serialization)
     BOOST_CHECK_EQUAL(recovered.committed, 1000 * COIN);
     BOOST_CHECK(restored.claims.count(outpoint) == 1);
 }
+
+
+BOOST_AUTO_TEST_CASE(hybrid_stake_db_snapshot_roundtrip)
+{
+    using namespace Consensus::Hybrid;
+
+    HybridStakeDB db({
+        .path = "hybrid-snapshot-test",
+        .cache_bytes = 1 << 20,
+        .memory_only = true,
+        .wipe_data = false,
+        .obfuscate = false
+    });
+
+    HeightStakeSnapshot original;
+    original.tip.SetHex("1234");
+    original.height = 50000;
+    original.initialized = true;
+
+    StakeOutpoint outpoint;
+    outpoint.txid.SetHex("5678");
+    outpoint.vout = 2;
+
+    HeightBond bond;
+    bond.outpoint = outpoint;
+    bond.phase = BondPhase::BONDED;
+    bond.eligible_height = 49900;
+    bond.committed = 1000 * COIN;
+
+    original.bonds.emplace("validator-test", bond);
+    original.claims.insert(outpoint);
+
+    HeightStakeSnapshot restored;
+
+    BOOST_CHECK(!db.ReadSnapshot(restored));
+    BOOST_REQUIRE(db.WriteSnapshot(original));
+    BOOST_REQUIRE(db.ReadSnapshot(restored));
+
+    BOOST_CHECK(restored.tip == original.tip);
+    BOOST_CHECK_EQUAL(restored.height, 50000U);
+    BOOST_CHECK(restored.initialized);
+    BOOST_REQUIRE_EQUAL(restored.bonds.size(), 1U);
+    BOOST_CHECK_EQUAL(restored.claims.size(), 1U);
+
+    const auto& recovered = restored.bonds.at("validator-test");
+
+    BOOST_CHECK(recovered.outpoint == outpoint);
+    BOOST_CHECK(recovered.phase == BondPhase::BONDED);
+    BOOST_CHECK_EQUAL(recovered.committed, 1000 * COIN);
+    BOOST_CHECK_EQUAL(recovered.eligible_height, 49900U);
+    BOOST_CHECK_EQUAL(recovered.withdraw_height, 0U);
+    BOOST_CHECK_EQUAL(restored.claims.count(outpoint), 1U);
+
+    BOOST_CHECK(db.EraseSnapshot());
+    BOOST_CHECK(!db.ReadSnapshot(restored));
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_stake_db_invalid_snapshot)
+{
+    using namespace Consensus::Hybrid;
+
+    HybridStakeDB db({
+        .path = "hybrid-invalid-snapshot-test",
+        .cache_bytes = 1 << 20,
+        .memory_only = true,
+        .wipe_data = false,
+        .obfuscate = false
+    });
+
+    HeightStakeSnapshot invalid;
+    HeightStakeSnapshot restored;
+
+    BOOST_CHECK(!db.WriteSnapshot(invalid));
+    BOOST_CHECK(!db.ReadSnapshot(restored));
+
+    invalid.initialized = true;
+    BOOST_CHECK(!db.WriteSnapshot(invalid));
+
+    invalid.tip.SetHex("1234");
+    invalid.initialized = false;
+    BOOST_CHECK(!db.WriteSnapshot(invalid));
+
+    HeightStakeSnapshot valid;
+    valid.tip.SetHex("5678");
+    valid.height = 50000;
+    valid.initialized = true;
+
+    BOOST_REQUIRE(db.WriteSnapshot(valid));
+
+    BOOST_CHECK(!db.WriteSnapshot(invalid));
+
+    invalid.initialized = true;
+    invalid.tip.SetNull();
+
+    BOOST_CHECK(!db.WriteSnapshot(invalid));
+
+    BOOST_REQUIRE(db.ReadSnapshot(restored));
+    BOOST_CHECK(restored.tip == valid.tip);
+    BOOST_CHECK_EQUAL(restored.height, 50000U);
+    BOOST_CHECK(restored.initialized);
+
+    BOOST_CHECK(db.EraseSnapshot());
+    BOOST_CHECK(!db.ReadSnapshot(restored));
+}
