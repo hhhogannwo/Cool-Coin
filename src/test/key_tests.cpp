@@ -3292,3 +3292,89 @@ BOOST_AUTO_TEST_CASE(hybrid_stake_db_atomic_rejection)
     BOOST_REQUIRE(db.ReadUndo(second, recovered_undo));
     BOOST_CHECK(recovered_undo.previous_tip == first);
 }
+
+
+BOOST_FIXTURE_TEST_CASE(hybrid_stake_db_disk_reopen, BasicTestingSetup)
+{
+    using namespace Consensus::Hybrid;
+
+    const auto path = m_path_root / "hybrid-stake-disk-test";
+    fs::create_directories(path);
+
+    const DBParams params{
+        .path = path,
+        .cache_bytes = 1 << 20,
+        .memory_only = false,
+        .wipe_data = false,
+        .obfuscate = false
+    };
+
+    HeightStakeLedger ledger;
+
+    uint256 block;
+    block.SetHex("1234");
+
+    StakeOutpoint outpoint;
+    outpoint.txid.SetHex("5678");
+    outpoint.vout = 1;
+
+    StakeEvent event{};
+    event.type = StakeEventType::BOND;
+    event.validator = "disk-validator";
+    event.outpoint = outpoint;
+    event.committed = 1000 * COIN;
+
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, block, 50000, {event}, undo));
+
+    const auto snapshot = ledger.Snapshot();
+
+    {
+        HybridStakeDB db(params);
+        BOOST_REQUIRE(db.WriteBlockState(snapshot, undo));
+    }
+
+    {
+        HybridStakeDB db(params);
+
+        HeightStakeSnapshot restored;
+        HeightBlockUndo restored_undo;
+
+        BOOST_REQUIRE(db.ReadSnapshot(restored));
+        BOOST_REQUIRE(db.ReadUndo(block, restored_undo));
+
+        DataStream expected{};
+        DataStream actual{};
+
+        expected << snapshot;
+        actual << restored;
+
+        BOOST_REQUIRE_EQUAL(expected.size(), actual.size());
+
+        BOOST_CHECK_EQUAL_COLLECTIONS(
+            expected.begin(), expected.end(),
+            actual.begin(), actual.end());
+
+        DataStream expected_undo{};
+        DataStream actual_undo{};
+
+        expected_undo << undo;
+        actual_undo << restored_undo;
+
+        BOOST_REQUIRE_EQUAL(
+            expected_undo.size(), actual_undo.size());
+
+        BOOST_CHECK_EQUAL_COLLECTIONS(
+            expected_undo.begin(), expected_undo.end(),
+            actual_undo.begin(), actual_undo.end());
+
+        HeightStakeLedger recovered;
+
+        BOOST_REQUIRE(recovered.Restore(restored));
+        BOOST_CHECK(recovered.IsLocked(outpoint));
+        BOOST_REQUIRE(recovered.Disconnect(restored_undo));
+        BOOST_CHECK(!recovered.IsLocked(outpoint));
+    }
+}
