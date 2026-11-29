@@ -3958,3 +3958,60 @@ BOOST_AUTO_TEST_CASE(hybrid_height_null_collateral_rejection)
 
     BOOST_CHECK(ledger.IsLocked(event.outpoint));
 }
+
+
+BOOST_AUTO_TEST_CASE(hybrid_pending_confirmation_security)
+{
+    using namespace Consensus::Hybrid;
+
+    HeightStakeLedger ledger;
+
+    uint256 block;
+    block.SetHex("1234");
+
+    StakeEvent event{};
+    event.type = StakeEventType::BOND;
+    event.validator = "confirmation-validator";
+    event.outpoint.txid.SetHex("5678");
+    event.outpoint.vout = 1;
+    event.committed = 1000 * COIN;
+
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, block, 50000, {event}, undo));
+
+    const auto valid = ledger.Snapshot();
+
+    BOOST_REQUIRE(ledger.Restore(valid));
+
+    BOOST_CHECK_EQUAL(
+        valid.bonds.at(event.validator).eligible_height,
+        50000U + PROPOSED_MIN_CONFIRMATIONS);
+
+    DataStream baseline{};
+    baseline << valid;
+
+    auto reject = [&](uint32_t height) {
+        auto invalid = valid;
+        invalid.bonds.at(event.validator).eligible_height = height;
+
+        BOOST_CHECK(!ledger.Restore(invalid));
+
+        DataStream current{};
+        current << ledger.Snapshot();
+
+        BOOST_CHECK_EQUAL_COLLECTIONS(
+            baseline.begin(), baseline.end(),
+            current.begin(), current.end());
+
+        BOOST_CHECK(ledger.IsLocked(event.outpoint));
+    };
+
+    reject(50000U);
+    reject(49999U);
+    reject(50000U + PROPOSED_MIN_CONFIRMATIONS + 1);
+    reject(UINT32_MAX);
+
+    BOOST_REQUIRE(ledger.Restore(valid));
+}

@@ -219,6 +219,8 @@ public:
             switch (bond.phase) {
             case BondPhase::PENDING:
                 if (bond.eligible_height <= snapshot.height ||
+                    bond.eligible_height - snapshot.height >
+                        PROPOSED_MIN_CONFIRMATIONS ||
                     bond.withdraw_height != 0)
                     return false;
                 break;
