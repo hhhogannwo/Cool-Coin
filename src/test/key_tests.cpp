@@ -1,3 +1,4 @@
+#include <consensus/hybrid_activation_transition.h>
 #include <consensus/params.h>
 
 #ifndef WIN32
@@ -4074,4 +4075,95 @@ BOOST_AUTO_TEST_CASE(hybrid_withdrawal_snapshot_timing)
     reject(50001 + PROPOSED_UNBONDING_BLOCKS);
 
     BOOST_CHECK(ledger.IsLocked(bond.outpoint));
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_activation_transition_security)
+{
+    using namespace Consensus::Hybrid;
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo first_undo;
+    HeightBlockUndo second_undo;
+    HeightBlockUndo rejected_undo;
+
+    uint256 parent, first, second, wrong, alternate;
+
+    parent.SetHex("1001");
+    first.SetHex("1002");
+    second.SetHex("1003");
+    wrong.SetHex("1004");
+    alternate.SetHex("1005");
+
+    // Reject activation before block 50000.
+    BOOST_CHECK(!ApplyHybridTransition(
+        params, ledger, parent, 49998,
+        parent, first, 49999, {}, rejected_undo));
+
+    // Reject incorrect parent identity.
+    BOOST_CHECK(!ApplyHybridTransition(
+        params, ledger, parent, 49999,
+        wrong, first, 50000, {}, rejected_undo));
+
+    // Reject skipped activation.
+    BOOST_CHECK(!ApplyHybridTransition(
+        params, ledger, parent, 50000,
+        parent, second, 50001, {}, rejected_undo));
+
+    // Reject disabled activation.
+    auto disabled = params;
+    disabled.nHybridActivationHeight = -1;
+
+    BOOST_CHECK(!ApplyHybridTransition(
+        disabled, ledger, parent, 49999,
+        parent, first, 50000, {}, rejected_undo));
+
+    BOOST_CHECK(!ledger.Snapshot().initialized);
+
+    // Accept the exact activation boundary.
+    BOOST_REQUIRE(ApplyHybridTransition(
+        params, ledger, parent, 49999,
+        parent, first, 50000, {}, first_undo));
+
+    BOOST_CHECK(ledger.Snapshot().initialized);
+    BOOST_CHECK_EQUAL(ledger.Snapshot().height, 50000U);
+    BOOST_CHECK(ledger.Tip() == first);
+
+    // Reject repeated activation.
+    BOOST_CHECK(!ApplyHybridTransition(
+        params, ledger, parent, 49999,
+        parent, alternate, 50000, {}, rejected_undo));
+
+    // Reject incorrect ledger continuity.
+    BOOST_CHECK(!ApplyHybridTransition(
+        params, ledger, wrong, 50000,
+        wrong, second, 50001, {}, rejected_undo));
+
+    BOOST_CHECK(ledger.Tip() == first);
+
+    // Accept the next hybrid block.
+    BOOST_REQUIRE(ApplyHybridTransition(
+        params, ledger, first, 50000,
+        first, second, 50001, {}, second_undo));
+
+    BOOST_CHECK(ledger.Tip() == second);
+
+    // Roll back across the activation boundary.
+    BOOST_REQUIRE(ledger.Disconnect(second_undo));
+    BOOST_CHECK(ledger.Tip() == first);
+
+    BOOST_REQUIRE(ledger.Disconnect(first_undo));
+    BOOST_CHECK(!ledger.Snapshot().initialized);
+    BOOST_CHECK(ledger.Tip().IsNull());
+
+    // Activate again on an alternative branch.
+    BOOST_REQUIRE(ApplyHybridTransition(
+        params, ledger, parent, 49999,
+        parent, alternate, 50000, {}, first_undo));
+
+    BOOST_CHECK(ledger.Tip() == alternate);
+    BOOST_CHECK_EQUAL(ledger.Snapshot().height, 50000U);
 }
