@@ -1,3 +1,4 @@
+#include <consensus/hybrid_db_consistency.h>
 #include <consensus/hybrid_activation_transition.h>
 #include <consensus/params.h>
 
@@ -4166,4 +4167,69 @@ BOOST_AUTO_TEST_CASE(hybrid_activation_transition_security)
 
     BOOST_CHECK(ledger.Tip() == alternate);
     BOOST_CHECK_EQUAL(ledger.Snapshot().height, 50000U);
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_db_consistency_security)
+{
+    using namespace Consensus::Hybrid;
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    uint256 parent, block, wrong;
+
+    parent.SetHex("2001");
+    block.SetHex("2002");
+    wrong.SetHex("2003");
+
+    // Accept empty staking state before activation.
+    BOOST_CHECK(CheckHybridDBConsistency(
+        params, ledger.Snapshot(), parent, 49999));
+
+    // Reject invalid UTXO references.
+    BOOST_CHECK(!CheckHybridDBConsistency(
+        params, ledger.Snapshot(), uint256{}, 49999));
+
+    BOOST_CHECK(!CheckHybridDBConsistency(
+        params, ledger.Snapshot(), parent, -1));
+
+    // Reject missing staking state after activation.
+    BOOST_CHECK(!CheckHybridDBConsistency(
+        params, ledger.Snapshot(), block, 50000));
+
+    // Initialize staking at the activation boundary.
+    BOOST_REQUIRE(ApplyHybridTransition(
+        params, ledger, parent, 49999,
+        parent, block, 50000, {}, undo));
+
+    const auto snapshot = ledger.Snapshot();
+
+    // Accept matching staking and UTXO state.
+    BOOST_CHECK(CheckHybridDBConsistency(
+        params, snapshot, block, 50000));
+
+    // Reject mismatched block hash.
+    BOOST_CHECK(!CheckHybridDBConsistency(
+        params, snapshot, wrong, 50000));
+
+    // Reject mismatched height.
+    BOOST_CHECK(!CheckHybridDBConsistency(
+        params, snapshot, block, 50001));
+
+    // Reject initialized staking before activation.
+    BOOST_CHECK(!CheckHybridDBConsistency(
+        params, snapshot, block, 49999));
+
+    // Verify rollback across activation.
+    BOOST_REQUIRE(ledger.Disconnect(undo));
+
+    BOOST_CHECK(CheckHybridDBConsistency(
+        params, ledger.Snapshot(), parent, 49999));
+
+    BOOST_CHECK(!CheckHybridDBConsistency(
+        params, ledger.Snapshot(), block, 50000));
 }
