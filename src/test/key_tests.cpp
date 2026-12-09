@@ -1,3 +1,4 @@
+#include <consensus/hybrid_db_recovery.h>
 #include <consensus/hybrid_db_consistency.h>
 #include <consensus/hybrid_activation_transition.h>
 #include <consensus/params.h>
@@ -4232,4 +4233,64 @@ BOOST_AUTO_TEST_CASE(hybrid_db_consistency_security)
 
     BOOST_CHECK(!CheckHybridDBConsistency(
         params, ledger.Snapshot(), block, 50000));
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_db_recovery_security)
+{
+    using namespace Consensus::Hybrid;
+
+    uint256 old_tip, new_tip, other, empty;
+
+    old_tip.SetHex("1001");
+    new_tip.SetHex("1002");
+    other.SetHex("1003");
+
+    // Clean database.
+    BOOST_CHECK(ClassifyHybridRecovery(old_tip, {}) ==
+                HybridRecoveryStatus::CLEAN);
+
+    // Empty or uninitialized database.
+    BOOST_CHECK(ClassifyHybridRecovery(empty, {}) ==
+                HybridRecoveryStatus::INVALID);
+
+    // Interrupted database flush.
+    BOOST_CHECK(ClassifyHybridRecovery(
+        empty, {new_tip, old_tip}) ==
+        HybridRecoveryStatus::REPLAY_REQUIRED);
+
+    // Interrupted initial database flush.
+    BOOST_CHECK(ClassifyHybridRecovery(
+        empty, {new_tip, empty}) ==
+        HybridRecoveryStatus::REPLAY_REQUIRED);
+
+    // Conflicting best block and recovery markers.
+    BOOST_CHECK(ClassifyHybridRecovery(
+        old_tip, {new_tip, old_tip}) ==
+        HybridRecoveryStatus::INVALID);
+
+    // Missing recovery marker.
+    BOOST_CHECK(ClassifyHybridRecovery(
+        empty, {new_tip}) ==
+        HybridRecoveryStatus::INVALID);
+
+    // Excess recovery markers.
+    BOOST_CHECK(ClassifyHybridRecovery(
+        empty, {new_tip, old_tip, other}) ==
+        HybridRecoveryStatus::INVALID);
+
+    // Null target block.
+    BOOST_CHECK(ClassifyHybridRecovery(
+        empty, {empty, old_tip}) ==
+        HybridRecoveryStatus::INVALID);
+
+    // Identical recovery heads.
+    BOOST_CHECK(ClassifyHybridRecovery(
+        empty, {new_tip, new_tip}) ==
+        HybridRecoveryStatus::INVALID);
+
+    // Both recovery heads null.
+    BOOST_CHECK(ClassifyHybridRecovery(
+        empty, {empty, empty}) ==
+        HybridRecoveryStatus::INVALID);
 }
