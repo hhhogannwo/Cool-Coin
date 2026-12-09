@@ -1,3 +1,4 @@
+#include <consensus/hybrid_chainstate_storage.h>
 #include <consensus/hybrid_db_recovery.h>
 #include <consensus/hybrid_db_consistency.h>
 #include <consensus/hybrid_activation_transition.h>
@@ -4293,4 +4294,112 @@ BOOST_AUTO_TEST_CASE(hybrid_db_recovery_security)
     BOOST_CHECK(ClassifyHybridRecovery(
         empty, {empty, empty}) ==
         HybridRecoveryStatus::INVALID);
+}
+
+BOOST_AUTO_TEST_CASE(hybrid_chainstate_storage_security)
+{
+    using namespace Consensus::Hybrid;
+
+    const DBParams params{
+        .path = fs::path{"hybrid-shared-storage-test"},
+        .cache_bytes = 1 << 20,
+        .memory_only = true,
+        .wipe_data = false,
+        .obfuscate = false
+    };
+
+    CDBWrapper db(params);
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    uint256 block, wrong;
+    block.SetHex("5001");
+    wrong.SetHex("5002");
+
+    StakeEvent event{};
+    event.type = StakeEventType::BOND;
+    event.validator = "shared-storage-validator";
+    event.outpoint.txid.SetHex("abcd");
+    event.outpoint.vout = 1;
+    event.committed = 1000 * COIN;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, block, 50000, {event}, undo));
+
+    const auto snapshot = ledger.Snapshot();
+
+    // Reject malformed snapshots and incorrect undo keys.
+    {
+        CDBBatch batch(db);
+
+        auto invalid = snapshot;
+        invalid.tip.SetNull();
+
+        BOOST_CHECK(!StageHybridSnapshot(batch, invalid));
+        BOOST_CHECK(!StageHybridUndo(batch, wrong, undo));
+        BOOST_CHECK(!StageHybridUndo(batch, uint256{}, undo));
+        BOOST_CHECK(!StageHybridUndoRemoval(batch, uint256{}));
+
+        BOOST_REQUIRE(db.WriteBatch(batch, true));
+
+        BOOST_CHECK(!db.Exists(DB_HYBRID_SNAPSHOT));
+        BOOST_CHECK(!db.Exists(
+            std::make_pair(DB_HYBRID_UNDO, block)));
+        BOOST_CHECK(!db.Exists(
+            std::make_pair(DB_HYBRID_UNDO, wrong)));
+    }
+
+    // Stage snapshot and undo in one database batch.
+    {
+        CDBBatch batch(db);
+
+        BOOST_REQUIRE(StageHybridSnapshot(batch, snapshot));
+        BOOST_REQUIRE(StageHybridUndo(batch, block, undo));
+
+        BOOST_CHECK(!db.Exists(DB_HYBRID_SNAPSHOT));
+
+        BOOST_REQUIRE(db.WriteBatch(batch, true));
+    }
+
+    // Verify persisted staking state.
+    HeightStakeSnapshot loaded;
+    HeightBlockUndo loaded_undo;
+
+    BOOST_REQUIRE(db.Read(DB_HYBRID_SNAPSHOT, loaded));
+
+    BOOST_REQUIRE(db.Read(
+        std::make_pair(DB_HYBRID_UNDO, block),
+        loaded_undo));
+
+    BOOST_CHECK(loaded.initialized);
+    BOOST_CHECK(loaded.tip == block);
+    BOOST_CHECK_EQUAL(loaded.height, 50000U);
+    BOOST_CHECK_EQUAL(loaded.bonds.size(), 1U);
+    BOOST_CHECK_EQUAL(loaded.claims.size(), 1U);
+    BOOST_CHECK(loaded_undo.block == block);
+
+    // Roll back across the activation boundary.
+    HeightStakeLedger restored;
+
+    BOOST_REQUIRE(restored.Restore(loaded));
+    BOOST_REQUIRE(restored.Disconnect(loaded_undo));
+    BOOST_CHECK(!restored.Snapshot().initialized);
+
+    {
+        CDBBatch batch(db);
+
+        BOOST_REQUIRE(StageHybridSnapshot(
+            batch, restored.Snapshot()));
+
+        BOOST_REQUIRE(StageHybridUndoRemoval(
+            batch, block));
+
+        BOOST_REQUIRE(db.WriteBatch(batch, true));
+    }
+
+    BOOST_CHECK(!db.Exists(DB_HYBRID_SNAPSHOT));
+
+    BOOST_CHECK(!db.Exists(
+        std::make_pair(DB_HYBRID_UNDO, block)));
 }
