@@ -1,3 +1,4 @@
+#include <txdb.h>
 #include <consensus/hybrid_chainstate_storage.h>
 #include <consensus/hybrid_db_recovery.h>
 #include <consensus/hybrid_db_consistency.h>
@@ -4523,4 +4524,58 @@ BOOST_AUTO_TEST_CASE(hybrid_chainstate_reader_security)
 
     BOOST_CHECK(ReadHybridUndo(db, block, loaded_undo) ==
                 HybridStorageReadResult::MISSING);
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_utxo_reader_security)
+{
+    using namespace Consensus::Hybrid;
+
+    CCoinsViewDB db{
+        {
+            .path = fs::path{"hybrid-utxo-reader-test"},
+            .cache_bytes = 1 << 20,
+            .memory_only = true,
+            .wipe_data = false,
+            .obfuscate = false
+        },
+        {}
+    };
+
+    HeightStakeSnapshot snapshot;
+    HeightBlockUndo undo;
+
+    uint256 block;
+    block.SetHex("7001");
+
+    BOOST_CHECK(db.GetBestBlock().IsNull());
+    BOOST_CHECK(db.GetHeadBlocks().empty());
+
+    BOOST_CHECK(db.ReadStakeSnapshot(snapshot) ==
+                HybridStorageReadResult::MISSING);
+
+    BOOST_CHECK(db.ReadStakeUndo(block, undo) ==
+                HybridStorageReadResult::MISSING);
+
+    BOOST_CHECK(db.ReadStakeUndo(uint256{}, undo) ==
+                HybridStorageReadResult::INVALID);
+
+    CCoinsViewCache cache(&db);
+
+    cache.SetBestBlock(block);
+
+    BOOST_REQUIRE(cache.Flush());
+
+    BOOST_CHECK(db.GetBestBlock() == block);
+    BOOST_CHECK(db.GetHeadBlocks().empty());
+
+    BOOST_CHECK(db.ReadStakeSnapshot(snapshot) ==
+                HybridStorageReadResult::MISSING);
+
+    BOOST_CHECK(db.ReadStakeUndo(block, undo) ==
+                HybridStorageReadResult::MISSING);
+
+    BOOST_CHECK(!snapshot.initialized);
+    BOOST_CHECK(snapshot.tip.IsNull());
+    BOOST_CHECK(undo.block.IsNull());
 }
