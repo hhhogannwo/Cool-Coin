@@ -4899,3 +4899,106 @@ BOOST_AUTO_TEST_CASE(hybrid_db_journal_security)
     BOOST_CHECK(ReadHybridTransition(db, loaded) ==
                 HybridStorageReadResult::MISSING);
 }
+
+BOOST_FIXTURE_TEST_CASE(hybrid_db_journal_disk_persistence, BasicTestingSetup)
+{
+    using namespace Consensus::Hybrid;
+
+    DBParams params{
+        .path = m_args.GetDataDirNet() / "hybrid-journal-persistence",
+        .cache_bytes = 1 << 20,
+        .memory_only = false,
+        .wipe_data = true,
+        .obfuscate = false
+    };
+
+    uint256 old_tip, new_tip;
+
+    old_tip.SetHex("9301");
+    new_tip.SetHex("9302");
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    StakeEvent event{};
+    event.type = StakeEventType::BOND;
+    event.validator = "persistent-journal-validator";
+    event.outpoint.txid.SetHex("abcd");
+    event.outpoint.vout = 1;
+    event.committed = 1000 * COIN;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, new_tip, 50000, {event}, undo));
+
+    HybridDBTransition original;
+
+    original.old_tip = old_tip;
+    original.new_tip = new_tip;
+    original.next = ledger.Snapshot();
+    original.added_undo.push_back(undo);
+
+    BOOST_REQUIRE(ValidateHybridDBTransition(original));
+
+    // Write journal to disk.
+    {
+        CDBWrapper db(params);
+        CDBBatch batch(db);
+
+        BOOST_REQUIRE(StageHybridTransition(batch, original));
+        BOOST_REQUIRE(db.WriteBatch(batch, true));
+    }
+
+    params.wipe_data = false;
+
+    // Reopen database and verify persistent journal.
+    {
+        CDBWrapper db(params);
+        HybridDBTransition loaded;
+
+        BOOST_REQUIRE(ReadHybridTransition(db, loaded) ==
+                      HybridStorageReadResult::FOUND);
+
+        BOOST_CHECK(loaded.old_tip == old_tip);
+        BOOST_CHECK(loaded.new_tip == new_tip);
+        BOOST_CHECK(loaded.next.initialized);
+        BOOST_CHECK_EQUAL(loaded.next.height, 50000U);
+        BOOST_CHECK(loaded.next.tip == new_tip);
+
+        BOOST_REQUIRE_EQUAL(loaded.next.bonds.size(), 1U);
+
+        BOOST_CHECK_EQUAL(
+            loaded.next.bonds.begin()->second.committed,
+            1000 * COIN);
+
+        BOOST_CHECK_EQUAL(loaded.next.claims.size(), 1U);
+
+        BOOST_REQUIRE_EQUAL(loaded.added_undo.size(), 1U);
+
+        BOOST_CHECK(loaded.added_undo.front().block == new_tip);
+
+        DataStream expected{};
+        DataStream actual{};
+
+        expected << original;
+        actual << loaded;
+
+        BOOST_CHECK_EQUAL_COLLECTIONS(
+            expected.begin(), expected.end(),
+            actual.begin(), actual.end());
+
+        CDBBatch batch(db);
+
+        StageHybridTransitionRemoval(batch);
+
+        BOOST_REQUIRE(db.WriteBatch(batch, true));
+    }
+
+    // Reopen again and verify persistent removal.
+    {
+        CDBWrapper db(params);
+        HybridDBTransition loaded;
+
+        BOOST_CHECK(ReadHybridTransition(db, loaded) ==
+                    HybridStorageReadResult::MISSING);
+    }
+}
