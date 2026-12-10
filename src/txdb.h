@@ -7,6 +7,7 @@
 #define BITCOIN_TXDB_H
 
 #include <coins.h>
+#include <consensus/hybrid_chainstate_storage.h>
 #include <dbwrapper.h>
 #include <kernel/cs_main.h>
 #include <sync.h>
@@ -63,6 +64,15 @@ public:
     bool HaveCoin(const COutPoint &outpoint) const override;
     uint256 GetBestBlock() const override;
     std::vector<uint256> GetHeadBlocks() const override;
+
+    // Experimental read-only hybrid chainstate access.
+    Consensus::Hybrid::HybridStorageReadResult ReadStakeSnapshot(
+        Consensus::Hybrid::HeightStakeSnapshot& snapshot) const;
+
+    Consensus::Hybrid::HybridStorageReadResult ReadStakeUndo(
+        const uint256& block,
+        Consensus::Hybrid::HeightBlockUndo& undo) const;
+
     bool BatchWrite(CCoinsMap &mapCoins, const uint256 &hashBlock, bool erase = true) override;
     std::unique_ptr<CCoinsViewCursor> Cursor() const override;
 

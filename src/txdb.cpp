@@ -226,3 +226,23 @@ void CCoinsViewDBCursor::Next()
         keyTmp.first = entry.key;
     }
 }
+
+
+// Experimental hybrid database readers.
+// These do not activate staking consensus.
+Consensus::Hybrid::HybridStorageReadResult
+CCoinsViewDB::ReadStakeSnapshot(
+    Consensus::Hybrid::HeightStakeSnapshot& snapshot) const
+{
+    return Consensus::Hybrid::ReadHybridSnapshot(
+        *m_db, snapshot);
+}
+
+Consensus::Hybrid::HybridStorageReadResult
+CCoinsViewDB::ReadStakeUndo(
+    const uint256& block,
+    Consensus::Hybrid::HeightBlockUndo& undo) const
+{
+    return Consensus::Hybrid::ReadHybridUndo(
+        *m_db, block, undo);
+}
