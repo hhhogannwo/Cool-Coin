@@ -4678,3 +4678,98 @@ BOOST_AUTO_TEST_CASE(hybrid_db_transition_security)
 
     BOOST_CHECK(!ValidateHybridDBTransition(invalid));
 }
+
+
+BOOST_AUTO_TEST_CASE(hybrid_db_transition_serialization)
+{
+    using namespace Consensus::Hybrid;
+
+    uint256 old_tip, new_tip, removed;
+
+    old_tip.SetHex("9101");
+    new_tip.SetHex("9102");
+    removed.SetHex("9103");
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    StakeEvent event{};
+    event.type = StakeEventType::BOND;
+    event.validator = "serialization-validator";
+    event.outpoint.txid.SetHex("abcd");
+    event.outpoint.vout = 1;
+    event.committed = 1000 * COIN;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, new_tip, 50000, {event}, undo));
+
+    HybridDBTransition original;
+
+    original.old_tip = old_tip;
+    original.new_tip = new_tip;
+    original.next = ledger.Snapshot();
+    original.added_undo.push_back(undo);
+    original.removed_undo.push_back(removed);
+
+    BOOST_REQUIRE(ValidateHybridDBTransition(original));
+
+    DataStream encoded{};
+    encoded << original;
+
+    DataStream input{encoded};
+
+    HybridDBTransition restored;
+    input >> restored;
+
+    BOOST_CHECK(input.empty());
+    BOOST_CHECK(ValidateHybridDBTransition(restored));
+
+    BOOST_CHECK(restored.old_tip == old_tip);
+    BOOST_CHECK(restored.new_tip == new_tip);
+    BOOST_CHECK(!restored.previous.initialized);
+    BOOST_CHECK(restored.next.initialized);
+    BOOST_CHECK_EQUAL(restored.next.height, 50000U);
+    BOOST_CHECK(restored.next.tip == new_tip);
+
+    BOOST_REQUIRE_EQUAL(restored.next.bonds.size(), 1U);
+    BOOST_CHECK_EQUAL(
+        restored.next.bonds.begin()->second.committed,
+        1000 * COIN);
+
+    BOOST_CHECK_EQUAL(restored.next.claims.size(), 1U);
+
+    BOOST_REQUIRE_EQUAL(restored.added_undo.size(), 1U);
+    BOOST_CHECK(restored.added_undo.front().block == new_tip);
+
+    BOOST_REQUIRE_EQUAL(restored.removed_undo.size(), 1U);
+    BOOST_CHECK(restored.removed_undo.front() == removed);
+
+    DataStream reencoded{};
+    reencoded << restored;
+
+    BOOST_CHECK_EQUAL_COLLECTIONS(
+        encoded.begin(), encoded.end(),
+        reencoded.begin(), reencoded.end());
+
+    // Reject truncated serialized data.
+    DataStream truncated{encoded};
+    truncated.resize(truncated.size() - 1);
+
+    HybridDBTransition incomplete;
+
+    BOOST_CHECK_THROW(
+        truncated >> incomplete,
+        std::ios_base::failure);
+
+    // Decoding alone must not establish validity.
+    auto invalid = original;
+    invalid.new_tip.SetNull();
+
+    DataStream malformed{};
+    malformed << invalid;
+
+    HybridDBTransition decoded_invalid;
+    malformed >> decoded_invalid;
+
+    BOOST_CHECK(!ValidateHybridDBTransition(decoded_invalid));
+}

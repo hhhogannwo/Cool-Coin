@@ -21,6 +21,17 @@ struct HybridDBTransition {
 
     std::vector<HeightBlockUndo> added_undo;
     std::vector<uint256> removed_undo;
+
+    SERIALIZE_METHODS(HybridDBTransition, obj)
+    {
+        READWRITE(
+            obj.old_tip,
+            obj.new_tip,
+            obj.previous,
+            obj.next,
+            obj.added_undo,
+            obj.removed_undo);
+    }
 };
 
 
