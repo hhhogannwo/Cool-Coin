@@ -7,6 +7,7 @@
 
 #include <consensus/hybrid_height_ledger.h>
 #include <dbwrapper.h>
+#include <utility>
 
 namespace Consensus::Hybrid {
 
@@ -62,6 +63,60 @@ inline bool StageHybridUndoRemoval(
         std::make_pair(DB_HYBRID_UNDO, block));
 
     return true;
+}
+
+
+enum class HybridStorageReadResult {
+    FOUND,
+    MISSING,
+    INVALID
+};
+
+inline HybridStorageReadResult ReadHybridSnapshot(
+    const CDBWrapper& db,
+    HeightStakeSnapshot& snapshot)
+{
+    if (!db.Exists(DB_HYBRID_SNAPSHOT))
+        return HybridStorageReadResult::MISSING;
+
+    HeightStakeSnapshot candidate;
+
+    if (!db.Read(DB_HYBRID_SNAPSHOT, candidate))
+        return HybridStorageReadResult::INVALID;
+
+    HeightStakeLedger validator;
+
+    if (!validator.Restore(candidate))
+        return HybridStorageReadResult::INVALID;
+
+    snapshot = std::move(candidate);
+
+    return HybridStorageReadResult::FOUND;
+}
+
+inline HybridStorageReadResult ReadHybridUndo(
+    const CDBWrapper& db,
+    const uint256& block,
+    HeightBlockUndo& undo)
+{
+    if (block.IsNull())
+        return HybridStorageReadResult::INVALID;
+
+    const auto key = std::make_pair(
+        DB_HYBRID_UNDO, block);
+
+    if (!db.Exists(key))
+        return HybridStorageReadResult::MISSING;
+
+    HeightBlockUndo candidate;
+
+    if (!db.Read(key, candidate) ||
+        candidate.block != block)
+        return HybridStorageReadResult::INVALID;
+
+    undo = std::move(candidate);
+
+    return HybridStorageReadResult::FOUND;
 }
 
 } // namespace Consensus::Hybrid

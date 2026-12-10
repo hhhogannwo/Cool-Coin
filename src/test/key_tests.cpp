@@ -4403,3 +4403,124 @@ BOOST_AUTO_TEST_CASE(hybrid_chainstate_storage_security)
     BOOST_CHECK(!db.Exists(
         std::make_pair(DB_HYBRID_UNDO, block)));
 }
+
+
+BOOST_AUTO_TEST_CASE(hybrid_chainstate_reader_security)
+{
+    using namespace Consensus::Hybrid;
+
+    const DBParams params{
+        .path = fs::path{"hybrid-shared-reader-test"},
+        .cache_bytes = 1 << 20,
+        .memory_only = true,
+        .wipe_data = false,
+        .obfuscate = false
+    };
+
+    CDBWrapper db(params);
+
+    HeightStakeLedger ledger;
+    HeightStakeSnapshot loaded;
+    HeightBlockUndo undo, loaded_undo;
+
+    uint256 block, wrong;
+
+    block.SetHex("6001");
+    wrong.SetHex("6002");
+
+    // Missing records.
+    BOOST_CHECK(ReadHybridSnapshot(db, loaded) ==
+                HybridStorageReadResult::MISSING);
+
+    BOOST_CHECK(ReadHybridUndo(db, block, loaded_undo) ==
+                HybridStorageReadResult::MISSING);
+
+    // Reject null block identity.
+    BOOST_CHECK(ReadHybridUndo(db, uint256{}, loaded_undo) ==
+                HybridStorageReadResult::INVALID);
+
+    // Create valid activation state.
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, block, 50000, {}, undo));
+
+    const auto snapshot = ledger.Snapshot();
+
+    {
+        CDBBatch batch(db);
+
+        BOOST_REQUIRE(StageHybridSnapshot(batch, snapshot));
+        BOOST_REQUIRE(StageHybridUndo(batch, block, undo));
+        BOOST_REQUIRE(db.WriteBatch(batch, true));
+    }
+
+    // Read valid snapshot and undo.
+    BOOST_REQUIRE(ReadHybridSnapshot(db, loaded) ==
+                  HybridStorageReadResult::FOUND);
+
+    BOOST_CHECK(loaded.initialized);
+    BOOST_CHECK(loaded.tip == block);
+    BOOST_CHECK_EQUAL(loaded.height, 50000U);
+
+    BOOST_REQUIRE(ReadHybridUndo(db, block, loaded_undo) ==
+                  HybridStorageReadResult::FOUND);
+
+    BOOST_CHECK(loaded_undo.block == block);
+
+    // Reject structurally invalid snapshot.
+    auto invalid = snapshot;
+    invalid.tip.SetNull();
+
+    BOOST_REQUIRE(db.Write(DB_HYBRID_SNAPSHOT, invalid));
+
+    BOOST_CHECK(ReadHybridSnapshot(db, loaded) ==
+                HybridStorageReadResult::INVALID);
+
+    // Failed read must preserve previous output.
+    BOOST_CHECK(loaded.tip == block);
+
+    // Reject corrupted serialized snapshot.
+    BOOST_REQUIRE(db.Write(
+        DB_HYBRID_SNAPSHOT, uint8_t{0}));
+
+    BOOST_CHECK(ReadHybridSnapshot(db, loaded) ==
+                HybridStorageReadResult::INVALID);
+
+    BOOST_CHECK(loaded.tip == block);
+
+    // Reject mismatched undo identity.
+    BOOST_REQUIRE(db.Write(
+        std::make_pair(DB_HYBRID_UNDO, wrong), undo));
+
+    BOOST_CHECK(ReadHybridUndo(db, wrong, loaded_undo) ==
+                HybridStorageReadResult::INVALID);
+
+    BOOST_CHECK(loaded_undo.block == block);
+
+    // Reject corrupted serialized undo.
+    BOOST_REQUIRE(db.Write(
+        std::make_pair(DB_HYBRID_UNDO, block),
+        uint8_t{0}));
+
+    BOOST_CHECK(ReadHybridUndo(db, block, loaded_undo) ==
+                HybridStorageReadResult::INVALID);
+
+    BOOST_CHECK(loaded_undo.block == block);
+
+    // Restore valid snapshot.
+    BOOST_REQUIRE(db.Write(DB_HYBRID_SNAPSHOT, snapshot));
+
+    BOOST_CHECK(ReadHybridSnapshot(db, loaded) ==
+                HybridStorageReadResult::FOUND);
+
+    // Verify record removal.
+    BOOST_REQUIRE(db.Erase(DB_HYBRID_SNAPSHOT));
+
+    BOOST_REQUIRE(db.Erase(
+        std::make_pair(DB_HYBRID_UNDO, block)));
+
+    BOOST_CHECK(ReadHybridSnapshot(db, loaded) ==
+                HybridStorageReadResult::MISSING);
+
+    BOOST_CHECK(ReadHybridUndo(db, block, loaded_undo) ==
+                HybridStorageReadResult::MISSING);
+}
