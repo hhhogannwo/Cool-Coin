@@ -1,3 +1,4 @@
+#include <consensus/hybrid_db_transition.h>
 #include <txdb.h>
 #include <consensus/hybrid_chainstate_storage.h>
 #include <consensus/hybrid_db_recovery.h>
@@ -4578,4 +4579,102 @@ BOOST_AUTO_TEST_CASE(hybrid_utxo_reader_security)
     BOOST_CHECK(!snapshot.initialized);
     BOOST_CHECK(snapshot.tip.IsNull());
     BOOST_CHECK(undo.block.IsNull());
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_db_transition_security)
+{
+    using namespace Consensus::Hybrid;
+
+    uint256 old_tip, new_tip, wrong_tip;
+
+    old_tip.SetHex("9001");
+    new_tip.SetHex("9002");
+    wrong_tip.SetHex("9003");
+
+    HybridDBTransition transition;
+
+    transition.old_tip = old_tip;
+    transition.new_tip = new_tip;
+
+    // Valid pre-activation transition.
+    BOOST_CHECK(ValidateHybridDBTransition(transition));
+
+    // Reject null destination.
+    auto invalid = transition;
+    invalid.new_tip.SetNull();
+
+    BOOST_CHECK(!ValidateHybridDBTransition(invalid));
+
+    // Reject identical blockchain tips.
+    invalid = transition;
+    invalid.new_tip = old_tip;
+
+    BOOST_CHECK(!ValidateHybridDBTransition(invalid));
+
+    // Reject malformed uninitialized snapshot.
+    invalid = transition;
+    invalid.previous.height = 1;
+
+    BOOST_CHECK(!ValidateHybridDBTransition(invalid));
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, new_tip, 50000, {}, undo));
+
+    transition.next = ledger.Snapshot();
+    transition.added_undo.push_back(undo);
+
+    // Valid activation transition.
+    BOOST_CHECK(ValidateHybridDBTransition(transition));
+
+    // Reject mismatched snapshot tip.
+    invalid = transition;
+    invalid.next.tip = wrong_tip;
+
+    BOOST_CHECK(!ValidateHybridDBTransition(invalid));
+
+    // Reject duplicate undo records.
+    invalid = transition;
+    invalid.added_undo.push_back(undo);
+
+    BOOST_CHECK(!ValidateHybridDBTransition(invalid));
+
+    // Reject null undo block.
+    invalid = transition;
+    invalid.added_undo.front().block.SetNull();
+
+    BOOST_CHECK(!ValidateHybridDBTransition(invalid));
+
+    // Reject conflicting undo operations.
+    invalid = transition;
+    invalid.removed_undo.push_back(new_tip);
+
+    BOOST_CHECK(!ValidateHybridDBTransition(invalid));
+
+    // Reject duplicate undo removals.
+    invalid = transition;
+    invalid.removed_undo = {wrong_tip, wrong_tip};
+
+    BOOST_CHECK(!ValidateHybridDBTransition(invalid));
+
+    // Reject null undo removal.
+    invalid = transition;
+    invalid.removed_undo.push_back(uint256{});
+
+    BOOST_CHECK(!ValidateHybridDBTransition(invalid));
+
+    // Accept distinct undo operations structurally.
+    auto valid = transition;
+    valid.removed_undo.push_back(wrong_tip);
+
+    BOOST_CHECK(ValidateHybridDBTransition(valid));
+
+    // Reject malformed initialized snapshot.
+    invalid = transition;
+    invalid.next.initialized = false;
+
+    BOOST_CHECK(!ValidateHybridDBTransition(invalid));
 }
