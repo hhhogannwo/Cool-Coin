@@ -1,3 +1,4 @@
+#include <consensus/hybrid_db_journal.h>
 #include <consensus/hybrid_db_transition.h>
 #include <txdb.h>
 #include <consensus/hybrid_chainstate_storage.h>
@@ -4772,4 +4773,129 @@ BOOST_AUTO_TEST_CASE(hybrid_db_transition_serialization)
     malformed >> decoded_invalid;
 
     BOOST_CHECK(!ValidateHybridDBTransition(decoded_invalid));
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_db_journal_security)
+{
+    using namespace Consensus::Hybrid;
+
+    const DBParams params{
+        .path = fs::path{"hybrid-journal-test"},
+        .cache_bytes = 1 << 20,
+        .memory_only = true,
+        .wipe_data = false,
+        .obfuscate = false
+    };
+
+    CDBWrapper db(params);
+
+    uint256 old_tip, new_tip;
+
+    old_tip.SetHex("9201");
+    new_tip.SetHex("9202");
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, new_tip, 50000, {}, undo));
+
+    HybridDBTransition original;
+    HybridDBTransition loaded;
+
+    original.old_tip = old_tip;
+    original.new_tip = new_tip;
+    original.next = ledger.Snapshot();
+    original.added_undo.push_back(undo);
+
+    BOOST_REQUIRE(ValidateHybridDBTransition(original));
+
+    // Empty database must report missing journal.
+    BOOST_CHECK(ReadHybridTransition(db, loaded) ==
+                HybridStorageReadResult::MISSING);
+
+    // Invalid transition must not be staged.
+    {
+        auto invalid = original;
+        invalid.new_tip.SetNull();
+
+        CDBBatch batch(db);
+
+        BOOST_CHECK(!StageHybridTransition(batch, invalid));
+
+        BOOST_REQUIRE(db.WriteBatch(batch, true));
+
+        BOOST_CHECK(!db.Exists(DB_HYBRID_TRANSITION));
+    }
+
+    // Journal must remain invisible until batch commit.
+    {
+        CDBBatch batch(db);
+
+        BOOST_REQUIRE(StageHybridTransition(batch, original));
+
+        BOOST_CHECK(ReadHybridTransition(db, loaded) ==
+                    HybridStorageReadResult::MISSING);
+
+        BOOST_REQUIRE(db.WriteBatch(batch, true));
+    }
+
+    BOOST_REQUIRE(ReadHybridTransition(db, loaded) ==
+                  HybridStorageReadResult::FOUND);
+
+    BOOST_CHECK(loaded.old_tip == old_tip);
+    BOOST_CHECK(loaded.new_tip == new_tip);
+    BOOST_CHECK(loaded.next.initialized);
+    BOOST_CHECK_EQUAL(loaded.next.height, 50000U);
+    BOOST_CHECK(loaded.next.tip == new_tip);
+
+    BOOST_REQUIRE_EQUAL(loaded.added_undo.size(), 1U);
+    BOOST_CHECK(loaded.added_undo.front().block == new_tip);
+
+    // Reject structurally invalid stored records.
+    auto invalid = original;
+    invalid.new_tip.SetNull();
+
+    BOOST_REQUIRE(db.Write(DB_HYBRID_TRANSITION, invalid));
+
+    BOOST_CHECK(ReadHybridTransition(db, loaded) ==
+                HybridStorageReadResult::INVALID);
+
+    BOOST_CHECK(loaded.new_tip == new_tip);
+
+    // Reject truncated database records.
+    BOOST_REQUIRE(db.Write(
+        DB_HYBRID_TRANSITION, uint8_t{0}));
+
+    BOOST_CHECK(ReadHybridTransition(db, loaded) ==
+                HybridStorageReadResult::INVALID);
+
+    BOOST_CHECK(loaded.new_tip == new_tip);
+
+    // Restore valid journal.
+    {
+        CDBBatch batch(db);
+
+        BOOST_REQUIRE(StageHybridTransition(batch, original));
+        BOOST_REQUIRE(db.WriteBatch(batch, true));
+    }
+
+    BOOST_REQUIRE(ReadHybridTransition(db, loaded) ==
+                  HybridStorageReadResult::FOUND);
+
+    // Journal removal must take effect only after commit.
+    {
+        CDBBatch batch(db);
+
+        StageHybridTransitionRemoval(batch);
+
+        BOOST_CHECK(ReadHybridTransition(db, loaded) ==
+                    HybridStorageReadResult::FOUND);
+
+        BOOST_REQUIRE(db.WriteBatch(batch, true));
+    }
+
+    BOOST_CHECK(ReadHybridTransition(db, loaded) ==
+                HybridStorageReadResult::MISSING);
 }
