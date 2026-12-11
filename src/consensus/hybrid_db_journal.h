@@ -47,6 +47,26 @@ inline HybridStorageReadResult ReadHybridTransition(
     return HybridStorageReadResult::FOUND;
 }
 
+// Caller must serialize database writers.
+// Never overwrite an existing recovery journal.
+inline bool BeginHybridTransition(
+    CDBWrapper& db,
+    const HybridDBTransition& transition)
+{
+    if (!ValidateHybridDBTransition(transition))
+        return false;
+
+    if (db.Exists(DB_HYBRID_TRANSITION))
+        return false;
+
+    CDBBatch batch(db);
+
+    if (!StageHybridTransition(batch, transition))
+        return false;
+
+    return db.WriteBatch(batch, true);
+}
+
 inline void StageHybridTransitionRemoval(
     CDBBatch& batch)
 {

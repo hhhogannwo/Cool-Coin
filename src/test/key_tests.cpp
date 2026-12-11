@@ -5002,3 +5002,107 @@ BOOST_FIXTURE_TEST_CASE(hybrid_db_journal_disk_persistence, BasicTestingSetup)
                     HybridStorageReadResult::MISSING);
     }
 }
+
+BOOST_AUTO_TEST_CASE(hybrid_journal_overwrite_security)
+{
+    using namespace Consensus::Hybrid;
+
+    const DBParams params{
+        .path = fs::path{"hybrid-journal-overwrite-test"},
+        .cache_bytes = 1 << 20,
+        .memory_only = true,
+        .wipe_data = false,
+        .obfuscate = false
+    };
+
+    CDBWrapper db(params);
+
+    uint256 old_tip, new_tip, alternate_tip;
+
+    old_tip.SetHex("9401");
+    new_tip.SetHex("9402");
+    alternate_tip.SetHex("9403");
+
+    HybridDBTransition original;
+    original.old_tip = old_tip;
+    original.new_tip = new_tip;
+
+    HybridDBTransition alternate = original;
+    alternate.new_tip = alternate_tip;
+
+    HybridDBTransition loaded;
+
+    BOOST_REQUIRE(ValidateHybridDBTransition(original));
+    BOOST_REQUIRE(ValidateHybridDBTransition(alternate));
+
+    // Reject invalid transitions without creating a journal.
+    auto invalid = original;
+    invalid.new_tip.SetNull();
+
+    BOOST_CHECK(!BeginHybridTransition(db, invalid));
+
+    BOOST_CHECK(ReadHybridTransition(db, loaded) ==
+                HybridStorageReadResult::MISSING);
+
+    // Begin the first transition.
+    BOOST_REQUIRE(BeginHybridTransition(db, original));
+
+    BOOST_REQUIRE(ReadHybridTransition(db, loaded) ==
+                  HybridStorageReadResult::FOUND);
+
+    BOOST_CHECK(loaded.new_tip == new_tip);
+
+    // Reject duplicate and alternate transitions.
+    BOOST_CHECK(!BeginHybridTransition(db, original));
+    BOOST_CHECK(!BeginHybridTransition(db, alternate));
+
+    BOOST_REQUIRE(ReadHybridTransition(db, loaded) ==
+                  HybridStorageReadResult::FOUND);
+
+    BOOST_CHECK(loaded.old_tip == old_tip);
+    BOOST_CHECK(loaded.new_tip == new_tip);
+
+    // Preserve structurally invalid journals.
+    BOOST_REQUIRE(db.Write(DB_HYBRID_TRANSITION, invalid));
+
+    BOOST_CHECK(!BeginHybridTransition(db, alternate));
+
+    BOOST_CHECK(ReadHybridTransition(db, loaded) ==
+                HybridStorageReadResult::INVALID);
+
+    // Preserve truncated journals.
+    BOOST_REQUIRE(db.Write(
+        DB_HYBRID_TRANSITION, uint8_t{0}));
+
+    BOOST_CHECK(!BeginHybridTransition(db, alternate));
+
+    BOOST_CHECK(ReadHybridTransition(db, loaded) ==
+                HybridStorageReadResult::INVALID);
+
+    uint8_t corrupted{255};
+
+    BOOST_REQUIRE(db.Read(
+        DB_HYBRID_TRANSITION, corrupted));
+
+    BOOST_CHECK_EQUAL(corrupted, 0U);
+
+    // Explicit test cleanup.
+    {
+        CDBBatch batch(db);
+
+        StageHybridTransitionRemoval(batch);
+
+        BOOST_REQUIRE(db.WriteBatch(batch, true));
+    }
+
+    BOOST_CHECK(ReadHybridTransition(db, loaded) ==
+                HybridStorageReadResult::MISSING);
+
+    // A new transition can begin after journal removal.
+    BOOST_REQUIRE(BeginHybridTransition(db, alternate));
+
+    BOOST_REQUIRE(ReadHybridTransition(db, loaded) ==
+                  HybridStorageReadResult::FOUND);
+
+    BOOST_CHECK(loaded.new_tip == alternate_tip);
+}
