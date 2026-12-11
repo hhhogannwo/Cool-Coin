@@ -5106,3 +5106,134 @@ BOOST_AUTO_TEST_CASE(hybrid_journal_overwrite_security)
 
     BOOST_CHECK(loaded.new_tip == alternate_tip);
 }
+
+BOOST_FIXTURE_TEST_CASE(hybrid_recovery_marker_security, BasicTestingSetup)
+{
+    DBParams params{
+        .path = m_args.GetDataDirNet() / "hybrid-recovery-markers",
+        .cache_bytes = 1 << 20,
+        .memory_only = false,
+        .wipe_data = false,
+        .obfuscate = false
+    };
+
+    constexpr uint8_t BEST{'B'};
+    constexpr uint8_t HEADS{'H'};
+
+    uint256 old_tip, new_tip, sentinel;
+
+    old_tip.SetHex("9501");
+    new_tip.SetHex("9502");
+    sentinel.SetHex("9503");
+
+    const auto check = [&](bool expected,
+                           const uint256& expected_best,
+                           const std::vector<uint256>& expected_heads)
+    {
+        CCoinsViewDB db(params, {});
+
+        uint256 best = sentinel;
+        std::vector<uint256> heads{sentinel};
+
+        BOOST_CHECK_EQUAL(
+            db.ReadRecoveryMarkers(best, heads),
+            expected);
+
+        if (expected) {
+            BOOST_CHECK(best == expected_best);
+            BOOST_CHECK(heads == expected_heads);
+        } else {
+            BOOST_CHECK(best == sentinel);
+            BOOST_REQUIRE_EQUAL(heads.size(), 1U);
+            BOOST_CHECK(heads.front() == sentinel);
+        }
+    };
+
+    // Fresh database.
+    check(true, uint256{}, {});
+
+    // Valid clean database.
+    {
+        CDBWrapper db(params);
+        BOOST_REQUIRE(db.Write(BEST, old_tip));
+    }
+
+    check(true, old_tip, {});
+
+    // Conflicting recovery markers.
+    {
+        CDBWrapper db(params);
+        BOOST_REQUIRE(db.Write(
+            HEADS, std::vector<uint256>{new_tip, old_tip}));
+    }
+
+    check(false, uint256{}, {});
+
+    // Valid interrupted flush.
+    {
+        CDBWrapper db(params);
+        BOOST_REQUIRE(db.Erase(BEST));
+    }
+
+    check(true, uint256{}, {new_tip, old_tip});
+
+    // Valid interrupted initial flush.
+    {
+        CDBWrapper db(params);
+        BOOST_REQUIRE(db.Write(
+            HEADS, std::vector<uint256>{new_tip, uint256{}}));
+    }
+
+    check(true, uint256{}, {new_tip, uint256{}});
+
+    // Reject malformed recovery marker vectors.
+    const std::vector<std::vector<uint256>> invalid_heads{
+        {},
+        {new_tip},
+        {new_tip, old_tip, sentinel},
+        {uint256{}, old_tip},
+        {new_tip, new_tip}
+    };
+
+    for (const auto& invalid : invalid_heads) {
+        {
+            CDBWrapper db(params);
+            BOOST_REQUIRE(db.Write(HEADS, invalid));
+        }
+
+        check(false, uint256{}, {});
+    }
+
+    // Reject truncated recovery marker.
+    {
+        CDBWrapper db(params);
+        BOOST_REQUIRE(db.Write(HEADS, uint8_t{2}));
+    }
+
+    check(false, uint256{}, {});
+
+    // Reject null best block.
+    {
+        CDBWrapper db(params);
+        BOOST_REQUIRE(db.Erase(HEADS));
+        BOOST_REQUIRE(db.Write(BEST, uint256{}));
+    }
+
+    check(false, uint256{}, {});
+
+    // Reject truncated best block.
+    {
+        CDBWrapper db(params);
+        BOOST_REQUIRE(db.Write(BEST, uint8_t{1}));
+    }
+
+    check(false, uint256{}, {});
+
+    // Restore valid clean database.
+    {
+        CDBWrapper db(params);
+        BOOST_REQUIRE(db.Write(BEST, new_tip));
+    }
+
+    check(true, new_tip, {});
+}

@@ -65,6 +65,13 @@ public:
     uint256 GetBestBlock() const override;
     std::vector<uint256> GetHeadBlocks() const override;
 
+    // Experimental recovery marker validation.
+    // Distinguishes missing records from malformed records.
+    bool ReadRecoveryMarkers(
+        uint256& best_block,
+        std::vector<uint256>& heads) const;
+
+
     // Experimental read-only hybrid chainstate access.
     Consensus::Hybrid::HybridStorageReadResult ReadStakeSnapshot(
         Consensus::Hybrid::HeightStakeSnapshot& snapshot) const;

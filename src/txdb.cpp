@@ -246,3 +246,40 @@ CCoinsViewDB::ReadStakeUndo(
     return Consensus::Hybrid::ReadHybridUndo(
         *m_db, block, undo);
 }
+
+
+// Experimental read-only recovery marker validation.
+bool CCoinsViewDB::ReadRecoveryMarkers(
+    uint256& best_block,
+    std::vector<uint256>& heads) const
+{
+    uint256 candidate_best;
+    std::vector<uint256> candidate_heads;
+
+    const bool has_best = m_db->Exists(DB_BEST_BLOCK);
+    const bool has_heads = m_db->Exists(DB_HEAD_BLOCKS);
+
+    if (has_best && has_heads)
+        return false;
+
+    if (has_best) {
+        if (!m_db->Read(DB_BEST_BLOCK, candidate_best) ||
+            candidate_best.IsNull())
+            return false;
+    }
+
+    if (has_heads) {
+        if (!m_db->Read(DB_HEAD_BLOCKS, candidate_heads))
+            return false;
+
+        if (candidate_heads.size() != 2 ||
+            candidate_heads[0].IsNull() ||
+            candidate_heads[0] == candidate_heads[1])
+            return false;
+    }
+
+    best_block = candidate_best;
+    heads = std::move(candidate_heads);
+
+    return true;
+}
