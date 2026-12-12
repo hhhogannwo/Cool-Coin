@@ -6,6 +6,7 @@
 #include <txdb.h>
 
 #include <coins.h>
+#include <consensus/hybrid_db_journal.h>
 #include <dbwrapper.h>
 #include <logging.h>
 #include <primitives/transaction.h>
@@ -89,6 +90,14 @@ std::vector<uint256> CCoinsViewDB::GetHeadBlocks() const {
 }
 
 bool CCoinsViewDB::BatchWrite(CCoinsMap &mapCoins, const uint256 &hashBlock, bool erase) {
+
+    // Experimental hybrid safety barrier.
+    // Ordinary UTXO writes must not bypass pending staking recovery.
+    if (m_db->Exists(Consensus::Hybrid::DB_HYBRID_TRANSITION)) {
+        LogPrintf("Pending hybrid recovery journal blocks ordinary UTXO writes.\n");
+        return false;
+    }
+
     CDBBatch batch(*m_db);
     size_t count = 0;
     size_t changed = 0;

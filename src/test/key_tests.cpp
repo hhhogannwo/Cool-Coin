@@ -5596,3 +5596,103 @@ BOOST_FIXTURE_TEST_CASE(hybrid_atomic_completion_disk_recovery, BasicTestingSetu
             HybridStorageReadResult::MISSING);
     }
 }
+
+BOOST_FIXTURE_TEST_CASE(hybrid_utxo_journal_security, BasicTestingSetup)
+{
+    using namespace Consensus::Hybrid;
+
+    DBParams params{
+        .path = m_args.GetDataDirNet() / "hybrid-utxo-journal-security",
+        .cache_bytes = 1 << 20,
+        .memory_only = false,
+        .wipe_data = false,
+        .obfuscate = false
+    };
+
+    uint256 old_tip, new_tip;
+
+    old_tip.SetHex("9901");
+    new_tip.SetHex("9902");
+
+    // Ordinary writes succeed without a journal.
+    {
+        CCoinsViewDB db(params, {});
+        CCoinsViewCache cache(&db);
+
+        cache.SetBestBlock(old_tip);
+        BOOST_REQUIRE(cache.Flush());
+        BOOST_CHECK(db.GetBestBlock() == old_tip);
+        BOOST_CHECK(db.GetHeadBlocks().empty());
+    }
+
+    HybridDBTransition transition;
+    transition.old_tip = old_tip;
+    transition.new_tip = new_tip;
+
+    // Persist a valid pending recovery journal.
+    {
+        CDBWrapper db(params);
+
+        BOOST_REQUIRE(BeginHybridTransition(db, transition));
+    }
+
+    // Reject ordinary writes while recovery is pending.
+    {
+        CCoinsViewDB db(params, {});
+        CCoinsViewCache cache(&db);
+
+        cache.SetBestBlock(new_tip);
+        BOOST_CHECK(!cache.Flush());
+        BOOST_CHECK(db.GetBestBlock() == old_tip);
+        BOOST_CHECK(db.GetHeadBlocks().empty());
+
+    }
+
+    // Confirm the rejected write preserved the journal.
+    {
+        CDBWrapper db(params);
+        HybridDBTransition loaded;
+
+        BOOST_REQUIRE(ReadHybridTransition(db, loaded)
+            == HybridStorageReadResult::FOUND);
+
+        BOOST_CHECK(loaded.old_tip == old_tip);
+        BOOST_CHECK(loaded.new_tip == new_tip);
+
+        // Replace with a malformed journal.
+        BOOST_REQUIRE(db.Write(
+            DB_HYBRID_TRANSITION, uint8_t{0}));
+    }
+
+    // Malformed journals must also block ordinary writes.
+    {
+        CCoinsViewDB db(params, {});
+        CCoinsViewCache cache(&db);
+
+        cache.SetBestBlock(new_tip);
+        BOOST_CHECK(!cache.Flush());
+        BOOST_CHECK(db.GetBestBlock() == old_tip);
+        BOOST_CHECK(db.GetHeadBlocks().empty());
+    }
+
+    // Explicit removal in this isolated test database.
+    {
+        CDBWrapper db(params);
+        CDBBatch batch(db);
+
+        StageHybridTransitionRemoval(batch);
+
+        BOOST_REQUIRE(db.WriteBatch(batch, true));
+    }
+
+    // Ordinary writes resume after journal removal.
+    {
+        CCoinsViewDB db(params, {});
+        CCoinsViewCache cache(&db);
+
+        cache.SetBestBlock(new_tip);
+        BOOST_REQUIRE(cache.Flush());
+        BOOST_CHECK(db.GetBestBlock() == new_tip);
+        BOOST_CHECK(db.GetHeadBlocks().empty());
+    }
+}
