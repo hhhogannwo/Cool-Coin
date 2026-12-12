@@ -36,7 +36,7 @@ inline HybridStorageReadResult ReadHybridTransition(
 
     HybridDBTransition candidate;
 
-    if (!db.Read(DB_HYBRID_TRANSITION, candidate))
+    if (!db.ReadExact(DB_HYBRID_TRANSITION, candidate))
         return HybridStorageReadResult::INVALID;
 
     if (!ValidateHybridDBTransition(candidate))

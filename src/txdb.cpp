@@ -272,13 +272,13 @@ bool CCoinsViewDB::ReadRecoveryMarkers(
         return false;
 
     if (has_best) {
-        if (!m_db->Read(DB_BEST_BLOCK, candidate_best) ||
+        if (!m_db->ReadExact(DB_BEST_BLOCK, candidate_best) ||
             candidate_best.IsNull())
             return false;
     }
 
     if (has_heads) {
-        if (!m_db->Read(DB_HEAD_BLOCKS, candidate_heads))
+        if (!m_db->ReadExact(DB_HEAD_BLOCKS, candidate_heads))
             return false;
 
         if (candidate_heads.size() != 2 ||

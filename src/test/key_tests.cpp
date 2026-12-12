@@ -5785,3 +5785,173 @@ BOOST_AUTO_TEST_CASE(hybrid_strict_db_reader_security)
     BOOST_CHECK(!db.ReadExact(key, output));
     BOOST_CHECK(output == sentinel);
 }
+
+BOOST_FIXTURE_TEST_CASE(hybrid_strict_integration_security, BasicTestingSetup)
+{
+    using namespace Consensus::Hybrid;
+
+    DBParams params{
+        .path = m_args.GetDataDirNet() / "hybrid-strict-integration",
+        .cache_bytes = 1 << 20,
+        .memory_only = false,
+        .wipe_data = false,
+        .obfuscate = true
+    };
+
+    uint256 old_tip;
+    uint256 new_tip;
+
+    old_tip.SetHex("50001");
+    new_tip.SetHex("50002");
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, new_tip, 50000, {}, undo));
+
+    const auto snapshot = ledger.Snapshot();
+
+    HybridDBTransition transition;
+    transition.old_tip = old_tip;
+    transition.new_tip = new_tip;
+    transition.next = snapshot;
+    transition.added_undo.push_back(undo);
+
+    BOOST_REQUIRE(ValidateHybridDBTransition(transition));
+
+    const auto undo_key =
+        std::make_pair(DB_HYBRID_UNDO, new_tip);
+
+    constexpr uint8_t BEST{'B'};
+    constexpr uint8_t HEADS{'H'};
+    constexpr uint8_t EXTRA{42};
+
+    {
+        CDBWrapper db(params);
+
+        HeightStakeSnapshot decoded_snapshot;
+        HeightBlockUndo decoded_undo;
+        HybridDBTransition decoded_transition;
+
+        BOOST_REQUIRE(db.Write(
+            DB_HYBRID_SNAPSHOT, snapshot));
+
+        BOOST_REQUIRE(db.Write(
+            undo_key, undo));
+
+        BOOST_REQUIRE(db.Write(
+            DB_HYBRID_TRANSITION, transition));
+
+        BOOST_CHECK(ReadHybridSnapshot(
+            db, decoded_snapshot) ==
+            HybridStorageReadResult::FOUND);
+
+        BOOST_CHECK(ReadHybridUndo(
+            db, new_tip, decoded_undo) ==
+            HybridStorageReadResult::FOUND);
+
+        BOOST_CHECK(ReadHybridTransition(
+            db, decoded_transition) ==
+            HybridStorageReadResult::FOUND);
+
+        // Reject snapshot records with trailing bytes.
+        BOOST_REQUIRE(db.Write(
+            DB_HYBRID_SNAPSHOT,
+            std::make_pair(snapshot, EXTRA)));
+
+        BOOST_CHECK(ReadHybridSnapshot(
+            db, decoded_snapshot) ==
+            HybridStorageReadResult::INVALID);
+
+        BOOST_CHECK(decoded_snapshot.tip == new_tip);
+
+        // Reject undo records with trailing bytes.
+        BOOST_REQUIRE(db.Write(
+            undo_key,
+            std::make_pair(undo, EXTRA)));
+
+        BOOST_CHECK(ReadHybridUndo(
+            db, new_tip, decoded_undo) ==
+            HybridStorageReadResult::INVALID);
+
+        BOOST_CHECK(decoded_undo.block == new_tip);
+
+        // Reject journal records with trailing bytes.
+        BOOST_REQUIRE(db.Write(
+            DB_HYBRID_TRANSITION,
+            std::make_pair(transition, EXTRA)));
+
+        BOOST_CHECK(ReadHybridTransition(
+            db, decoded_transition) ==
+            HybridStorageReadResult::INVALID);
+
+        BOOST_CHECK(decoded_transition.new_tip == new_tip);
+
+        // Reject best-block records with trailing bytes.
+        BOOST_REQUIRE(db.Write(
+            BEST, std::make_pair(old_tip, EXTRA)));
+    }
+
+    {
+        CCoinsViewDB db(params, {});
+
+        uint256 best = new_tip;
+        std::vector<uint256> heads{new_tip};
+
+        BOOST_CHECK(!db.ReadRecoveryMarkers(best, heads));
+
+        BOOST_CHECK(best == new_tip);
+        BOOST_REQUIRE_EQUAL(heads.size(), 1U);
+        BOOST_CHECK(heads[0] == new_tip);
+    }
+
+    {
+        CDBWrapper db(params);
+
+        BOOST_REQUIRE(db.Erase(BEST));
+
+        const std::vector<uint256> heads{
+            new_tip, old_tip};
+
+        // Reject interrupted-transition markers
+        // containing trailing bytes.
+        BOOST_REQUIRE(db.Write(
+            HEADS, std::make_pair(heads, EXTRA)));
+    }
+
+    {
+        CCoinsViewDB db(params, {});
+
+        uint256 best = old_tip;
+        std::vector<uint256> heads{old_tip};
+
+        BOOST_CHECK(!db.ReadRecoveryMarkers(best, heads));
+
+        BOOST_CHECK(best == old_tip);
+        BOOST_REQUIRE_EQUAL(heads.size(), 1U);
+        BOOST_CHECK(heads[0] == old_tip);
+    }
+
+    {
+        CDBWrapper db(params);
+
+        BOOST_REQUIRE(db.Write(
+            HEADS,
+            std::vector<uint256>{new_tip, old_tip}));
+    }
+
+    {
+        CCoinsViewDB db(params, {});
+
+        uint256 best;
+        std::vector<uint256> heads;
+
+        BOOST_REQUIRE(db.ReadRecoveryMarkers(best, heads));
+
+        BOOST_CHECK(best.IsNull());
+        BOOST_REQUIRE_EQUAL(heads.size(), 2U);
+        BOOST_CHECK(heads[0] == new_tip);
+        BOOST_CHECK(heads[1] == old_tip);
+    }
+}

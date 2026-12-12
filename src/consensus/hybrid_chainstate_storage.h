@@ -81,7 +81,7 @@ inline HybridStorageReadResult ReadHybridSnapshot(
 
     HeightStakeSnapshot candidate;
 
-    if (!db.Read(DB_HYBRID_SNAPSHOT, candidate))
+    if (!db.ReadExact(DB_HYBRID_SNAPSHOT, candidate))
         return HybridStorageReadResult::INVALID;
 
     HeightStakeLedger validator;
@@ -110,7 +110,7 @@ inline HybridStorageReadResult ReadHybridUndo(
 
     HeightBlockUndo candidate;
 
-    if (!db.Read(key, candidate) ||
+    if (!db.ReadExact(key, candidate) ||
         candidate.block != block)
         return HybridStorageReadResult::INVALID;
 
