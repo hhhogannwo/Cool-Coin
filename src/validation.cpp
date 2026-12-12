@@ -4638,7 +4638,10 @@ bool Chainstate::ReplayBlocks()
     }
 
     cache.SetBestBlock(pindexNew->GetBlockHash());
-    cache.Flush();
+
+    if (!cache.Flush()) {
+        return error("ReplayBlocks(): database recovery flush failed");
+    }
     m_chainman.GetNotifications().progress(bilingual_str{}, 100, false);
     return true;
 }
