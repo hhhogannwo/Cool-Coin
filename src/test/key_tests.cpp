@@ -1,3 +1,4 @@
+#include <consensus/hybrid_utxo_journal.h>
 #include <consensus/hybrid_db_journal.h>
 #include <consensus/hybrid_db_transition.h>
 #include <txdb.h>
@@ -5954,4 +5955,143 @@ BOOST_FIXTURE_TEST_CASE(hybrid_strict_integration_security, BasicTestingSetup)
         BOOST_CHECK(heads[0] == new_tip);
         BOOST_CHECK(heads[1] == old_tip);
     }
+}
+
+BOOST_AUTO_TEST_CASE(hybrid_utxo_atomic_start_security)
+{
+    using namespace Consensus::Hybrid;
+
+    DBParams params{
+        .path = fs::path{"hybrid-utxo-atomic-start"},
+        .cache_bytes = 1 << 20,
+        .memory_only = true,
+        .wipe_data = false,
+        .obfuscate = true
+    };
+
+    CDBWrapper db(params);
+
+    uint256 old_tip;
+    uint256 new_tip;
+    uint256 wrong_tip;
+
+    old_tip.SetHex("49999");
+    new_tip.SetHex("50000");
+    wrong_tip.SetHex("99999");
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, new_tip, 50000, {}, undo));
+
+    HybridDBTransition transition;
+    transition.old_tip = old_tip;
+    transition.new_tip = new_tip;
+    transition.next = ledger.Snapshot();
+    transition.added_undo.push_back(undo);
+
+    BOOST_REQUIRE(ValidateHybridDBTransition(transition));
+
+    // Reject missing previous UTXO tip.
+    BOOST_CHECK(!BeginHybridUTXOTransition(db, transition));
+
+    BOOST_CHECK(!db.Exists(DB_HYBRID_TRANSITION));
+    BOOST_CHECK(!db.Exists(DB_HYBRID_UTXO_HEADS));
+
+    // Reject incorrect previous UTXO tip.
+    BOOST_REQUIRE(db.Write(DB_HYBRID_UTXO_BEST, wrong_tip));
+
+    BOOST_CHECK(!BeginHybridUTXOTransition(db, transition));
+
+    uint256 best;
+
+    BOOST_REQUIRE(db.ReadExact(DB_HYBRID_UTXO_BEST, best));
+    BOOST_CHECK(best == wrong_tip);
+
+    // Reject malformed best-block records.
+    BOOST_REQUIRE(db.Write(
+        DB_HYBRID_UTXO_BEST,
+        std::make_pair(old_tip, uint8_t{42})));
+
+    BOOST_CHECK(!BeginHybridUTXOTransition(db, transition));
+
+    BOOST_REQUIRE(db.Write(DB_HYBRID_UTXO_BEST, old_tip));
+
+    // Reject existing recovery markers.
+    BOOST_REQUIRE(db.Write(
+        DB_HYBRID_UTXO_HEADS,
+        std::vector<uint256>{new_tip, old_tip}));
+
+    BOOST_CHECK(!BeginHybridUTXOTransition(db, transition));
+
+    BOOST_REQUIRE(db.Erase(DB_HYBRID_UTXO_HEADS));
+
+    // Reject an existing malformed journal.
+    BOOST_REQUIRE(db.Write(
+        DB_HYBRID_TRANSITION, uint8_t{0}));
+
+    BOOST_CHECK(!BeginHybridUTXOTransition(db, transition));
+
+    BOOST_REQUIRE(db.Erase(DB_HYBRID_TRANSITION));
+
+    // Reject an invalid transition.
+    auto invalid = transition;
+    invalid.new_tip.SetNull();
+
+    BOOST_CHECK(!BeginHybridUTXOTransition(db, invalid));
+
+    // Reject unexpected persisted staking state.
+    BOOST_REQUIRE(db.Write(
+        DB_HYBRID_SNAPSHOT, transition.next));
+
+    BOOST_CHECK(!BeginHybridUTXOTransition(db, transition));
+
+    BOOST_REQUIRE(db.Erase(DB_HYBRID_SNAPSHOT));
+
+    // Verify rejection did not modify the clean markers.
+    BOOST_REQUIRE(db.ReadExact(DB_HYBRID_UTXO_BEST, best));
+    BOOST_CHECK(best == old_tip);
+
+    BOOST_CHECK(!db.Exists(DB_HYBRID_TRANSITION));
+    BOOST_CHECK(!db.Exists(DB_HYBRID_UTXO_HEADS));
+
+    // Start a valid atomic transition.
+    BOOST_REQUIRE(BeginHybridUTXOTransition(db, transition));
+
+    BOOST_CHECK(!db.Exists(DB_HYBRID_UTXO_BEST));
+    BOOST_CHECK(db.Exists(DB_HYBRID_UTXO_HEADS));
+    BOOST_CHECK(db.Exists(DB_HYBRID_TRANSITION));
+
+    std::vector<uint256> heads;
+
+    BOOST_REQUIRE(db.ReadExact(DB_HYBRID_UTXO_HEADS, heads));
+
+    BOOST_REQUIRE_EQUAL(heads.size(), 2U);
+    BOOST_CHECK(heads[0] == new_tip);
+    BOOST_CHECK(heads[1] == old_tip);
+
+    HybridDBTransition restored;
+
+    BOOST_REQUIRE(
+        ReadHybridTransition(db, restored) ==
+        HybridStorageReadResult::FOUND);
+
+    BOOST_CHECK(restored.old_tip == old_tip);
+    BOOST_CHECK(restored.new_tip == new_tip);
+
+    BOOST_CHECK(CheckHybridJournalRecovery(
+        restored, uint256{}, heads));
+
+    // The staking snapshot must not advance prematurely.
+    BOOST_CHECK(!db.Exists(DB_HYBRID_SNAPSHOT));
+
+    // Prevent a second transition from overwriting recovery.
+    BOOST_CHECK(!BeginHybridUTXOTransition(db, transition));
+
+    BOOST_REQUIRE(
+        ReadHybridTransition(db, restored) ==
+        HybridStorageReadResult::FOUND);
+
+    BOOST_CHECK(restored.new_tip == new_tip);
 }
