@@ -96,6 +96,36 @@ inline bool CheckHybridJournalRecovery(
            heads[1] == transition.old_tip;
 }
 
+
+// Stage completion in the caller's final database batch.
+// Caller must verify recovery markers, previous state,
+// authenticated block history and exclusive database access.
+// Discard the entire batch if this function fails.
+inline bool StageHybridTransitionCompletion(
+    CDBBatch& batch,
+    const HybridDBTransition& transition)
+{
+    if (!ValidateHybridDBTransition(transition))
+        return false;
+
+    if (!StageHybridSnapshot(batch, transition.next))
+        return false;
+
+    for (const auto& undo : transition.added_undo) {
+        if (!StageHybridUndo(batch, undo.block, undo))
+            return false;
+    }
+
+    for (const auto& block : transition.removed_undo) {
+        if (!StageHybridUndoRemoval(batch, block))
+            return false;
+    }
+
+    StageHybridTransitionRemoval(batch);
+
+    return true;
+}
+
 } // namespace Consensus::Hybrid
 
 #endif // COOLCOIN_CONSENSUS_HYBRID_DB_JOURNAL_H
