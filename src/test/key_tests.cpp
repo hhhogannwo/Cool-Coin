@@ -5237,3 +5237,93 @@ BOOST_FIXTURE_TEST_CASE(hybrid_recovery_marker_security, BasicTestingSetup)
 
     check(true, new_tip, {});
 }
+
+BOOST_AUTO_TEST_CASE(hybrid_journal_recovery_security)
+{
+    using namespace Consensus::Hybrid;
+
+    uint256 old_tip, new_tip, wrong_tip;
+
+    old_tip.SetHex("9601");
+    new_tip.SetHex("9602");
+    wrong_tip.SetHex("9603");
+
+    HybridDBTransition transition;
+    transition.old_tip = old_tip;
+    transition.new_tip = new_tip;
+
+    BOOST_REQUIRE(ValidateHybridDBTransition(transition));
+
+    // Correct interrupted database transition.
+    BOOST_CHECK(CheckHybridJournalRecovery(
+        transition, uint256{}, {new_tip, old_tip}));
+
+    // Reject conflicting best block.
+    BOOST_CHECK(!CheckHybridJournalRecovery(
+        transition, old_tip, {new_tip, old_tip}));
+
+    BOOST_CHECK(!CheckHybridJournalRecovery(
+        transition, new_tip, {new_tip, old_tip}));
+
+    // Reject missing recovery markers.
+    BOOST_CHECK(!CheckHybridJournalRecovery(
+        transition, uint256{}, {}));
+
+    // Reject incomplete markers.
+    BOOST_CHECK(!CheckHybridJournalRecovery(
+        transition, uint256{}, {new_tip}));
+
+    // Reject excessive markers.
+    BOOST_CHECK(!CheckHybridJournalRecovery(
+        transition, uint256{},
+        {new_tip, old_tip, wrong_tip}));
+
+    // Reject incorrect target.
+    BOOST_CHECK(!CheckHybridJournalRecovery(
+        transition, uint256{}, {wrong_tip, old_tip}));
+
+    // Reject incorrect previous tip.
+    BOOST_CHECK(!CheckHybridJournalRecovery(
+        transition, uint256{}, {new_tip, wrong_tip}));
+
+    // Reject reversed markers.
+    BOOST_CHECK(!CheckHybridJournalRecovery(
+        transition, uint256{}, {old_tip, new_tip}));
+
+    // Reject identical markers.
+    BOOST_CHECK(!CheckHybridJournalRecovery(
+        transition, uint256{}, {new_tip, new_tip}));
+
+    // Reject null target.
+    BOOST_CHECK(!CheckHybridJournalRecovery(
+        transition, uint256{}, {uint256{}, old_tip}));
+
+    // Reject unexpected null previous tip.
+    BOOST_CHECK(!CheckHybridJournalRecovery(
+        transition, uint256{}, {new_tip, uint256{}}));
+
+    // Reject invalid journal.
+    auto invalid = transition;
+    invalid.new_tip.SetNull();
+
+    BOOST_CHECK(!CheckHybridJournalRecovery(
+        invalid, uint256{}, {new_tip, old_tip}));
+
+    // Reject malformed staking snapshot.
+    invalid = transition;
+    invalid.next.height = 50000;
+
+    BOOST_CHECK(!CheckHybridJournalRecovery(
+        invalid, uint256{}, {new_tip, old_tip}));
+
+    // Allow an interrupted initial database transition.
+    auto initial = transition;
+    initial.old_tip.SetNull();
+
+    BOOST_CHECK(CheckHybridJournalRecovery(
+        initial, uint256{}, {new_tip, uint256{}}));
+
+    // Initial transition must not accept another old tip.
+    BOOST_CHECK(!CheckHybridJournalRecovery(
+        initial, uint256{}, {new_tip, old_tip}));
+}
