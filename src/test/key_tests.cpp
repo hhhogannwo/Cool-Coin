@@ -6265,3 +6265,136 @@ BOOST_AUTO_TEST_CASE(hybrid_utxo_atomic_completion_security)
             db, batch, transition));
     }
 }
+
+BOOST_FIXTURE_TEST_CASE(
+    hybrid_utxo_atomic_completion_disk_recovery,
+    BasicTestingSetup)
+{
+    using namespace Consensus::Hybrid;
+
+    DBParams params{
+        .path = m_args.GetDataDirNet() /
+                "hybrid-utxo-completion-disk",
+        .cache_bytes = 1 << 20,
+        .memory_only = false,
+        .wipe_data = false,
+        .obfuscate = true
+    };
+
+    uint256 old_tip;
+    uint256 new_tip;
+
+    old_tip.SetHex("49999");
+    new_tip.SetHex("50000");
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, new_tip, 50000, {}, undo));
+
+    HybridDBTransition transition;
+
+    transition.old_tip = old_tip;
+    transition.new_tip = new_tip;
+    transition.next = ledger.Snapshot();
+    transition.added_undo.push_back(undo);
+
+    BOOST_REQUIRE(
+        ValidateHybridDBTransition(transition));
+
+    // Start a durable transition.
+    {
+        CDBWrapper db(params);
+
+        BOOST_REQUIRE(db.Write(
+            DB_HYBRID_UTXO_BEST, old_tip, true));
+
+        BOOST_REQUIRE(
+            BeginHybridUTXOTransition(db, transition));
+
+        // Simulate interruption before final commit.
+        CDBBatch abandoned(db);
+
+        BOOST_REQUIRE(StageHybridUTXOCompletion(
+            db, abandoned, transition));
+    }
+
+    // Reopen and verify pending recovery.
+    {
+        CDBWrapper db(params);
+
+        BOOST_CHECK(!db.Exists(DB_HYBRID_UTXO_BEST));
+
+        std::vector<uint256> heads;
+
+        BOOST_REQUIRE(db.ReadExact(
+            DB_HYBRID_UTXO_HEADS, heads));
+
+        HybridDBTransition recovered;
+
+        BOOST_REQUIRE(
+            ReadHybridTransition(db, recovered) ==
+            HybridStorageReadResult::FOUND);
+
+        BOOST_CHECK(CheckHybridJournalRecovery(
+            recovered, uint256{}, heads));
+
+        BOOST_CHECK(recovered.old_tip == old_tip);
+        BOOST_CHECK(recovered.new_tip == new_tip);
+
+        BOOST_CHECK(!db.Exists(DB_HYBRID_SNAPSHOT));
+
+        HeightBlockUndo stored_undo;
+
+        BOOST_CHECK(
+            ReadHybridUndo(db, new_tip, stored_undo) ==
+            HybridStorageReadResult::MISSING);
+
+        CDBBatch completion(db);
+
+        BOOST_REQUIRE(StageHybridUTXOCompletion(
+            db, completion, recovered));
+
+        BOOST_REQUIRE(db.WriteBatch(completion, true));
+    }
+
+    // Reopen again and verify durable completion.
+    {
+        CDBWrapper db(params);
+
+        uint256 best;
+
+        BOOST_REQUIRE(db.ReadExact(
+            DB_HYBRID_UTXO_BEST, best));
+
+        BOOST_CHECK(best == new_tip);
+
+        BOOST_CHECK(!db.Exists(DB_HYBRID_UTXO_HEADS));
+        BOOST_CHECK(!db.Exists(DB_HYBRID_TRANSITION));
+
+        HeightStakeSnapshot snapshot;
+
+        BOOST_REQUIRE(
+            ReadHybridSnapshot(db, snapshot) ==
+            HybridStorageReadResult::FOUND);
+
+        BOOST_CHECK(snapshot.initialized);
+        BOOST_CHECK(snapshot.tip == new_tip);
+        BOOST_CHECK_EQUAL(snapshot.height, 50000U);
+
+        HeightBlockUndo stored_undo;
+
+        BOOST_REQUIRE(
+            ReadHybridUndo(db, new_tip, stored_undo) ==
+            HybridStorageReadResult::FOUND);
+
+        BOOST_CHECK(stored_undo.block == new_tip);
+
+        // Completed transitions cannot be repeated.
+        CDBBatch duplicate(db);
+
+        BOOST_CHECK(!StageHybridUTXOCompletion(
+            db, duplicate, transition));
+    }
+}
