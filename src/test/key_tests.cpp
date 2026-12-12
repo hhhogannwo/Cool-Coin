@@ -6095,3 +6095,173 @@ BOOST_AUTO_TEST_CASE(hybrid_utxo_atomic_start_security)
 
     BOOST_CHECK(restored.new_tip == new_tip);
 }
+
+BOOST_AUTO_TEST_CASE(hybrid_utxo_atomic_completion_security)
+{
+    using namespace Consensus::Hybrid;
+
+    DBParams params{
+        .path = fs::path{"hybrid-utxo-atomic-completion"},
+        .cache_bytes = 1 << 20,
+        .memory_only = true,
+        .wipe_data = false,
+        .obfuscate = true
+    };
+
+    CDBWrapper db(params);
+
+    uint256 old_tip;
+    uint256 new_tip;
+    uint256 wrong_tip;
+
+    old_tip.SetHex("49999");
+    new_tip.SetHex("50000");
+    wrong_tip.SetHex("99999");
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, new_tip, 50000, {}, undo));
+
+    HybridDBTransition transition;
+
+    transition.old_tip = old_tip;
+    transition.new_tip = new_tip;
+    transition.next = ledger.Snapshot();
+    transition.added_undo.push_back(undo);
+
+    BOOST_REQUIRE(ValidateHybridDBTransition(transition));
+
+    BOOST_REQUIRE(db.Write(
+        DB_HYBRID_UTXO_BEST, old_tip));
+
+    // Completion without a pending journal must fail.
+    {
+        CDBBatch batch(db);
+
+        BOOST_CHECK(!StageHybridUTXOCompletion(
+            db, batch, transition));
+    }
+
+    BOOST_REQUIRE(BeginHybridUTXOTransition(
+        db, transition));
+
+    // Reject a different transition.
+    {
+        auto wrong = transition;
+        wrong.new_tip = wrong_tip;
+        wrong.next.tip = wrong_tip;
+
+        CDBBatch batch(db);
+
+        BOOST_CHECK(!StageHybridUTXOCompletion(
+            db, batch, wrong));
+    }
+
+    // Reject conflicting best-block marker.
+    BOOST_REQUIRE(db.Write(
+        DB_HYBRID_UTXO_BEST, old_tip));
+
+    {
+        CDBBatch batch(db);
+
+        BOOST_CHECK(!StageHybridUTXOCompletion(
+            db, batch, transition));
+    }
+
+    BOOST_REQUIRE(db.Erase(DB_HYBRID_UTXO_BEST));
+
+    // Reject incorrect recovery heads.
+    BOOST_REQUIRE(db.Write(
+        DB_HYBRID_UTXO_HEADS,
+        std::vector<uint256>{wrong_tip, old_tip}));
+
+    {
+        CDBBatch batch(db);
+
+        BOOST_CHECK(!StageHybridUTXOCompletion(
+            db, batch, transition));
+    }
+
+    // Restore correct recovery heads.
+    BOOST_REQUIRE(db.Write(
+        DB_HYBRID_UTXO_HEADS,
+        std::vector<uint256>{new_tip, old_tip}));
+
+    // Reject unexpected previous staking state.
+    BOOST_REQUIRE(db.Write(
+        DB_HYBRID_SNAPSHOT, transition.next));
+
+    {
+        CDBBatch batch(db);
+
+        BOOST_CHECK(!StageHybridUTXOCompletion(
+            db, batch, transition));
+    }
+
+    BOOST_REQUIRE(db.Erase(DB_HYBRID_SNAPSHOT));
+
+    // Abandon a staged completion without committing.
+    {
+        CDBBatch batch(db);
+
+        BOOST_REQUIRE(StageHybridUTXOCompletion(
+            db, batch, transition));
+    }
+
+    BOOST_CHECK(db.Exists(DB_HYBRID_TRANSITION));
+    BOOST_CHECK(db.Exists(DB_HYBRID_UTXO_HEADS));
+    BOOST_CHECK(!db.Exists(DB_HYBRID_UTXO_BEST));
+    BOOST_CHECK(!db.Exists(DB_HYBRID_SNAPSHOT));
+
+    // Commit the complete transition atomically.
+    {
+        CDBBatch batch(db);
+
+        BOOST_REQUIRE(StageHybridUTXOCompletion(
+            db, batch, transition));
+
+        BOOST_REQUIRE(db.WriteBatch(batch, true));
+    }
+
+    // Verify finalized UTXO best block.
+    uint256 best;
+
+    BOOST_REQUIRE(db.ReadExact(
+        DB_HYBRID_UTXO_BEST, best));
+
+    BOOST_CHECK(best == new_tip);
+
+    // Recovery markers must be removed.
+    BOOST_CHECK(!db.Exists(DB_HYBRID_UTXO_HEADS));
+    BOOST_CHECK(!db.Exists(DB_HYBRID_TRANSITION));
+
+    // Verify committed staking snapshot.
+    HeightStakeSnapshot snapshot;
+
+    BOOST_REQUIRE(
+        ReadHybridSnapshot(db, snapshot) ==
+        HybridStorageReadResult::FOUND);
+
+    BOOST_CHECK(snapshot.tip == new_tip);
+    BOOST_CHECK_EQUAL(snapshot.height, 50000U);
+    BOOST_CHECK(snapshot.initialized);
+
+    // Verify committed undo record.
+    HeightBlockUndo restored;
+
+    BOOST_REQUIRE(
+        ReadHybridUndo(db, new_tip, restored) ==
+        HybridStorageReadResult::FOUND);
+
+    BOOST_CHECK(restored.block == new_tip);
+
+    // Completed transitions cannot be finalized twice.
+    {
+        CDBBatch batch(db);
+
+        BOOST_CHECK(!StageHybridUTXOCompletion(
+            db, batch, transition));
+    }
+}

@@ -89,6 +89,90 @@ inline bool BeginHybridUTXOTransition(
     return db.WriteBatch(batch, true);
 }
 
+
+// Caller must hold exclusive database access, authenticate
+// the transition and ensure all required UTXO changes are
+// durable or included in this same final database batch.
+// Discard the entire batch on failure.
+// Not connected to production validation.
+inline bool StageHybridUTXOCompletion(
+    const CDBWrapper& db,
+    CDBBatch& batch,
+    const HybridDBTransition& transition)
+{
+    if (!ValidateHybridDBTransition(transition))
+        return false;
+
+    // A pending transition must not have a best-block marker.
+    if (db.Exists(DB_HYBRID_UTXO_BEST))
+        return false;
+
+    HybridDBTransition pending;
+
+    if (ReadHybridTransition(db, pending) !=
+        HybridStorageReadResult::FOUND)
+        return false;
+
+    // Verify the requested transition matches the journal.
+    DataStream stored{};
+    DataStream expected{};
+
+    stored << pending;
+    expected << transition;
+
+    if (stored.size() != expected.size() ||
+        !std::equal(stored.begin(), stored.end(),
+                    expected.begin()))
+        return false;
+
+    // Verify interrupted UTXO recovery markers.
+    std::vector<uint256> heads;
+
+    if (!db.ReadExact(DB_HYBRID_UTXO_HEADS, heads))
+        return false;
+
+    if (!CheckHybridJournalRecovery(
+            pending, uint256{}, heads))
+        return false;
+
+    // Verify the previous staking state remains unchanged.
+    HeightStakeSnapshot previous;
+
+    const auto result = ReadHybridSnapshot(db, previous);
+
+    if (result == HybridStorageReadResult::INVALID)
+        return false;
+
+    if (pending.previous.initialized) {
+        if (result != HybridStorageReadResult::FOUND)
+            return false;
+    } else if (result != HybridStorageReadResult::MISSING) {
+        return false;
+    }
+
+    DataStream stored_previous{};
+    DataStream expected_previous{};
+
+    stored_previous << previous;
+    expected_previous << pending.previous;
+
+    if (stored_previous.size() != expected_previous.size() ||
+        !std::equal(stored_previous.begin(),
+                    stored_previous.end(),
+                    expected_previous.begin()))
+        return false;
+
+    // Stage staking state and journal removal.
+    if (!StageHybridTransitionCompletion(batch, pending))
+        return false;
+
+    // Finalize UTXO recovery markers in the same batch.
+    batch.Erase(DB_HYBRID_UTXO_HEADS);
+    batch.Write(DB_HYBRID_UTXO_BEST, pending.new_tip);
+
+    return true;
+}
+
 } // namespace Consensus::Hybrid
 
 #endif
