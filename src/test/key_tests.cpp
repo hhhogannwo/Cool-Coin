@@ -5471,3 +5471,128 @@ BOOST_AUTO_TEST_CASE(hybrid_atomic_completion_security)
         ReadHybridTransition(db, loaded_journal) ==
         HybridStorageReadResult::MISSING);
 }
+
+BOOST_FIXTURE_TEST_CASE(hybrid_atomic_completion_disk_recovery, BasicTestingSetup)
+{
+    using namespace Consensus::Hybrid;
+
+    DBParams params{
+        .path = m_args.GetDataDirNet() / "hybrid-atomic-recovery",
+        .cache_bytes = 1 << 20,
+        .memory_only = false,
+        .wipe_data = false,
+        .obfuscate = false
+    };
+
+    uint256 old_tip, new_tip, obsolete;
+
+    old_tip.SetHex("9801");
+    new_tip.SetHex("9802");
+    obsolete.SetHex("9803");
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, new_tip, 50000, {}, undo));
+
+    HybridDBTransition transition;
+
+    transition.old_tip = old_tip;
+    transition.new_tip = new_tip;
+    transition.next = ledger.Snapshot();
+    transition.added_undo.push_back(undo);
+    transition.removed_undo.push_back(obsolete);
+
+    BOOST_REQUIRE(ValidateHybridDBTransition(transition));
+
+    // Persist the pending recovery journal.
+    {
+        CDBWrapper db(params);
+
+        HeightBlockUndo obsolete_undo = undo;
+        obsolete_undo.block = obsolete;
+
+        CDBBatch initial(db);
+
+        BOOST_REQUIRE(StageHybridUndo(
+            initial, obsolete, obsolete_undo));
+
+        BOOST_REQUIRE(db.WriteBatch(initial, true));
+
+        BOOST_REQUIRE(BeginHybridTransition(
+            db, transition));
+
+        // Simulate abandonment before final commit.
+        CDBBatch abandoned(db);
+
+        BOOST_REQUIRE(StageHybridTransitionCompletion(
+            abandoned, transition));
+    }
+
+    // Reopen and verify pending recovery state.
+    {
+        CDBWrapper db(params);
+
+        HybridDBTransition recovered;
+        HeightStakeSnapshot snapshot;
+        HeightBlockUndo loaded_undo;
+
+        BOOST_REQUIRE(
+            ReadHybridTransition(db, recovered) ==
+            HybridStorageReadResult::FOUND);
+
+        BOOST_CHECK(recovered.old_tip == old_tip);
+        BOOST_CHECK(recovered.new_tip == new_tip);
+
+        BOOST_CHECK(
+            ReadHybridSnapshot(db, snapshot) ==
+            HybridStorageReadResult::MISSING);
+
+        BOOST_CHECK(
+            ReadHybridUndo(db, new_tip, loaded_undo) ==
+            HybridStorageReadResult::MISSING);
+
+        BOOST_CHECK(
+            ReadHybridUndo(db, obsolete, loaded_undo) ==
+            HybridStorageReadResult::FOUND);
+
+        // Complete the recovered transition.
+        CDBBatch completion(db);
+
+        BOOST_REQUIRE(StageHybridTransitionCompletion(
+            completion, recovered));
+
+        BOOST_REQUIRE(db.WriteBatch(completion, true));
+    }
+
+    // Reopen and verify durable completion.
+    {
+        CDBWrapper db(params);
+
+        HeightStakeSnapshot snapshot;
+        HeightBlockUndo loaded_undo;
+        HybridDBTransition recovered;
+
+        BOOST_REQUIRE(
+            ReadHybridSnapshot(db, snapshot) ==
+            HybridStorageReadResult::FOUND);
+
+        BOOST_CHECK(snapshot.tip == new_tip);
+        BOOST_CHECK_EQUAL(snapshot.height, 50000U);
+
+        BOOST_REQUIRE(
+            ReadHybridUndo(db, new_tip, loaded_undo) ==
+            HybridStorageReadResult::FOUND);
+
+        BOOST_CHECK(loaded_undo.block == new_tip);
+
+        BOOST_CHECK(
+            ReadHybridUndo(db, obsolete, loaded_undo) ==
+            HybridStorageReadResult::MISSING);
+
+        BOOST_CHECK(
+            ReadHybridTransition(db, recovered) ==
+            HybridStorageReadResult::MISSING);
+    }
+}
