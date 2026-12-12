@@ -5696,3 +5696,92 @@ BOOST_FIXTURE_TEST_CASE(hybrid_utxo_journal_security, BasicTestingSetup)
         BOOST_CHECK(db.GetHeadBlocks().empty());
     }
 }
+
+BOOST_AUTO_TEST_CASE(hybrid_strict_db_reader_security)
+{
+    DBParams params{
+        .path = fs::path{"hybrid-strict-reader-test"},
+        .cache_bytes = 1 << 20,
+        .memory_only = true,
+        .wipe_data = false,
+        .obfuscate = true
+    };
+
+    CDBWrapper db(params);
+
+    constexpr uint8_t key{'T'};
+
+    uint256 expected;
+    uint256 sentinel;
+    uint256 output;
+
+    expected.SetHex("50000");
+    sentinel.SetHex("99999");
+
+    // Missing record must not modify output.
+    output = sentinel;
+
+    BOOST_CHECK(!db.ReadExact(key, output));
+    BOOST_CHECK(output == sentinel);
+
+    // Correctly serialized record must be accepted.
+    BOOST_REQUIRE(db.Write(key, expected));
+
+    BOOST_REQUIRE(db.ReadExact(key, output));
+    BOOST_CHECK(output == expected);
+
+    // Reject truncated records.
+    BOOST_REQUIRE(db.Write(key, uint8_t{1}));
+
+    output = sentinel;
+
+    BOOST_CHECK(!db.ReadExact(key, output));
+    BOOST_CHECK(output == sentinel);
+
+    // Reject otherwise valid records with trailing bytes.
+    BOOST_REQUIRE(db.Write(
+        key, std::make_pair(expected, uint8_t{42})));
+
+    output = sentinel;
+
+    BOOST_CHECK(!db.ReadExact(key, output));
+    BOOST_CHECK(output == sentinel);
+
+    // Existing ordinary reader retains compatibility.
+    BOOST_REQUIRE(db.Read(key, output));
+    BOOST_CHECK(output == expected);
+
+    // Restore valid record.
+    BOOST_REQUIRE(db.Write(key, expected));
+
+    BOOST_REQUIRE(db.ReadExact(key, output));
+    BOOST_CHECK(output == expected);
+
+    // Verify strict reading of recovery marker vectors.
+    const std::vector<uint256> heads{expected, sentinel};
+
+    BOOST_REQUIRE(db.Write(key, heads));
+
+    std::vector<uint256> decoded;
+
+    BOOST_REQUIRE(db.ReadExact(key, decoded));
+    BOOST_CHECK(decoded == heads);
+
+    // Reject trailing bytes on vector records.
+    BOOST_REQUIRE(db.Write(
+        key, std::make_pair(heads, uint8_t{99})));
+
+    decoded = {sentinel};
+
+    BOOST_CHECK(!db.ReadExact(key, decoded));
+    BOOST_REQUIRE_EQUAL(decoded.size(), 1U);
+    BOOST_CHECK(decoded[0] == sentinel);
+
+    // Verify deleted records are rejected.
+    BOOST_REQUIRE(db.Erase(key));
+
+    output = sentinel;
+
+    BOOST_CHECK(!db.ReadExact(key, output));
+    BOOST_CHECK(output == sentinel);
+}
