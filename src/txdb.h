@@ -65,6 +65,8 @@ public:
     uint256 GetBestBlock() const override;
     std::vector<uint256> GetHeadBlocks() const override;
 
+    bool HasPendingHybridTransition() const;
+
     // Experimental recovery marker validation.
     // Distinguishes missing records from malformed records.
     bool ReadRecoveryMarkers(

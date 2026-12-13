@@ -292,3 +292,9 @@ bool CCoinsViewDB::ReadRecoveryMarkers(
 
     return true;
 }
+
+bool CCoinsViewDB::HasPendingHybridTransition() const
+{
+    return m_db->Exists(
+        Consensus::Hybrid::DB_HYBRID_TRANSITION);
+}

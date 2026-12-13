@@ -4579,12 +4579,24 @@ bool Chainstate::ReplayBlocks()
 {
     LOCK(cs_main);
 
-    CCoinsView& db = this->CoinsDB();
-    CCoinsViewCache cache(&db);
+    CCoinsViewDB& db = this->CoinsDB();
 
-    std::vector<uint256> hashHeads = db.GetHeadBlocks();
-    if (hashHeads.empty()) return true; // We're already in a consistent state.
-    if (hashHeads.size() != 2) return error("ReplayBlocks(): unknown inconsistent state");
+    // Never allow ordinary recovery to bypass a pending
+    // hybrid transition, including malformed journals.
+    if (db.HasPendingHybridTransition()) {
+        return error("ReplayBlocks(): pending hybrid recovery journal");
+    }
+
+    uint256 best_block;
+    std::vector<uint256> hashHeads;
+
+    if (!db.ReadRecoveryMarkers(best_block, hashHeads)) {
+        return error("ReplayBlocks(): invalid database recovery markers");
+    }
+
+    if (hashHeads.empty()) return true;
+
+    CCoinsViewCache cache(&db);
 
     m_chainman.GetNotifications().progress(_("Replaying blocks…"), 0, false);
     LogPrintf("Replaying blocks\n");
