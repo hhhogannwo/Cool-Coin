@@ -1,3 +1,4 @@
+#include <consensus/hybrid_recovery_history.h>
 #include <consensus/hybrid_utxo_journal.h>
 #include <consensus/hybrid_db_journal.h>
 #include <consensus/hybrid_db_transition.h>
@@ -6515,4 +6516,118 @@ BOOST_FIXTURE_TEST_CASE(hybrid_utxo_journal_reader_security, BasicTestingSetup)
 
         BOOST_CHECK(output.new_tip == sentinel);
     }
+}
+
+BOOST_AUTO_TEST_CASE(hybrid_recovery_history_security)
+{
+    using namespace Consensus::Hybrid;
+
+    uint256 old_tip;
+    uint256 new_tip;
+    uint256 wrong_tip;
+
+    old_tip.SetHex("49999");
+    new_tip.SetHex("50000");
+    wrong_tip.SetHex("99999");
+
+    CBlockIndex old_index;
+    CBlockIndex new_index;
+
+    old_index.phashBlock = &old_tip;
+    old_index.nHeight = 49999;
+    old_index.nStatus = BLOCK_VALID_SCRIPTS;
+
+    new_index.phashBlock = &new_tip;
+    new_index.nHeight = 50000;
+    new_index.nStatus = BLOCK_VALID_SCRIPTS;
+    new_index.pprev = &old_index;
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, new_tip, 50000, {}, undo));
+
+    HybridDBTransition transition;
+
+    transition.old_tip = old_tip;
+    transition.new_tip = new_tip;
+    transition.next = ledger.Snapshot();
+    transition.added_undo.push_back(undo);
+
+    BOOST_REQUIRE(ValidateHybridDBTransition(transition));
+
+    BOOST_CHECK(IsValidatedRecoveryBlock(&old_index));
+    BOOST_CHECK(IsValidatedRecoveryBlock(&new_index));
+
+    BOOST_CHECK(CheckHybridRecoveryHistory(
+        transition, &old_index, &new_index));
+
+    // Reject missing block indexes.
+    BOOST_CHECK(!CheckHybridRecoveryHistory(
+        transition, nullptr, &new_index));
+
+    BOOST_CHECK(!CheckHybridRecoveryHistory(
+        transition, &old_index, nullptr));
+
+    // Reject insufficient validation.
+    new_index.nStatus = BLOCK_VALID_TRANSACTIONS;
+
+    BOOST_CHECK(!CheckHybridRecoveryHistory(
+        transition, &old_index, &new_index));
+
+    // Reject assumed-valid blocks.
+    new_index.nStatus =
+        BLOCK_VALID_SCRIPTS | BLOCK_ASSUMED_VALID;
+
+    BOOST_CHECK(!CheckHybridRecoveryHistory(
+        transition, &old_index, &new_index));
+
+    // Reject failed blocks.
+    new_index.nStatus =
+        BLOCK_VALID_SCRIPTS | BLOCK_FAILED_VALID;
+
+    BOOST_CHECK(!CheckHybridRecoveryHistory(
+        transition, &old_index, &new_index));
+
+    new_index.nStatus = BLOCK_VALID_SCRIPTS;
+
+    // Reject incorrect block hashes.
+    new_index.phashBlock = &wrong_tip;
+
+    BOOST_CHECK(!CheckHybridRecoveryHistory(
+        transition, &old_index, &new_index));
+
+    new_index.phashBlock = &new_tip;
+
+    old_index.phashBlock = &wrong_tip;
+
+    BOOST_CHECK(!CheckHybridRecoveryHistory(
+        transition, &old_index, &new_index));
+
+    old_index.phashBlock = &old_tip;
+
+    // Reject incorrect snapshot heights.
+    new_index.nHeight = 50001;
+
+    BOOST_CHECK(!CheckHybridRecoveryHistory(
+        transition, &old_index, &new_index));
+
+    // Reject negative block heights.
+    new_index.nHeight = -1;
+
+    BOOST_CHECK(!IsValidatedRecoveryBlock(&new_index));
+
+    new_index.nHeight = 50000;
+
+    // Reject invalid transition records.
+    auto invalid = transition;
+    invalid.new_tip.SetNull();
+
+    BOOST_CHECK(!CheckHybridRecoveryHistory(
+        invalid, &old_index, &new_index));
+
+    // Confirm valid recovery remains accepted.
+    BOOST_CHECK(CheckHybridRecoveryHistory(
+        transition, &old_index, &new_index));
 }
