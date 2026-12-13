@@ -6,6 +6,9 @@
 #define COOLCOIN_CONSENSUS_HYBRID_RECOVERY_HISTORY_H
 
 #include <chain.h>
+#include <algorithm>
+#include <vector>
+#include <utility>
 #include <consensus/hybrid_db_transition.h>
 
 namespace Consensus::Hybrid {
@@ -53,6 +56,62 @@ inline bool CheckHybridRecoveryHistory(
         transition.next.height !=
             static_cast<uint32_t>(new_index->nHeight))
         return false;
+
+    return true;
+}
+
+
+struct HybridRecoveryPath {
+    const CBlockIndex* ancestor{nullptr};
+    std::vector<const CBlockIndex*> disconnect;
+    std::vector<const CBlockIndex*> connect;
+};
+
+// Caller must hold cs_main and supply trusted block indexes.
+// Preserve the output if ancestry validation fails.
+inline bool BuildHybridRecoveryPath(
+    const CBlockIndex* old_index,
+    const CBlockIndex* new_index,
+    HybridRecoveryPath& output)
+{
+    AssertLockHeld(cs_main);
+
+    if (!IsValidatedRecoveryBlock(old_index) ||
+        !IsValidatedRecoveryBlock(new_index))
+        return false;
+
+    HybridRecoveryPath candidate;
+
+    const auto valid_parent = [](const CBlockIndex* index)
+    {
+        return index->nHeight > 0 &&
+               IsValidatedRecoveryBlock(index->pprev) &&
+               index->pprev->nHeight == index->nHeight - 1;
+    };
+
+    while (old_index != new_index) {
+        if (old_index->nHeight >= new_index->nHeight) {
+            if (!valid_parent(old_index))
+                return false;
+
+            candidate.disconnect.push_back(old_index);
+            old_index = old_index->pprev;
+        } else {
+            if (!valid_parent(new_index))
+                return false;
+
+            candidate.connect.push_back(new_index);
+            new_index = new_index->pprev;
+        }
+    }
+
+    candidate.ancestor = old_index;
+
+    std::reverse(
+        candidate.connect.begin(),
+        candidate.connect.end());
+
+    output = std::move(candidate);
 
     return true;
 }

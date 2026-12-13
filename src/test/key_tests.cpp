@@ -6631,3 +6631,143 @@ BOOST_AUTO_TEST_CASE(hybrid_recovery_history_security)
     BOOST_CHECK(CheckHybridRecoveryHistory(
         transition, &old_index, &new_index));
 }
+
+BOOST_AUTO_TEST_CASE(hybrid_recovery_ancestry_security)
+{
+    using namespace Consensus::Hybrid;
+
+    LOCK(cs_main);
+
+    CBlockIndex ancestor;
+    CBlockIndex old_one;
+    CBlockIndex old_two;
+    CBlockIndex new_one;
+    CBlockIndex new_two;
+    CBlockIndex new_three;
+
+    ancestor.nHeight = 49999;
+    ancestor.nStatus = BLOCK_VALID_SCRIPTS;
+
+    const auto initialize = [](
+        CBlockIndex& index,
+        CBlockIndex& parent)
+    {
+        index.nHeight = parent.nHeight + 1;
+        index.nStatus = BLOCK_VALID_SCRIPTS;
+        index.pprev = &parent;
+    };
+
+    initialize(old_one, ancestor);
+    initialize(old_two, old_one);
+
+    initialize(new_one, ancestor);
+    initialize(new_two, new_one);
+    initialize(new_three, new_two);
+
+    HybridRecoveryPath path;
+
+    // Forward recovery.
+    BOOST_REQUIRE(BuildHybridRecoveryPath(
+        &ancestor, &new_three, path));
+
+    BOOST_CHECK(path.ancestor == &ancestor);
+    BOOST_CHECK(path.disconnect.empty());
+    BOOST_REQUIRE_EQUAL(path.connect.size(), 3U);
+    BOOST_CHECK(path.connect[0] == &new_one);
+    BOOST_CHECK(path.connect[1] == &new_two);
+    BOOST_CHECK(path.connect[2] == &new_three);
+
+    // Backward recovery.
+    BOOST_REQUIRE(BuildHybridRecoveryPath(
+        &old_two, &ancestor, path));
+
+    BOOST_CHECK(path.ancestor == &ancestor);
+    BOOST_CHECK(path.connect.empty());
+    BOOST_REQUIRE_EQUAL(path.disconnect.size(), 2U);
+    BOOST_CHECK(path.disconnect[0] == &old_two);
+    BOOST_CHECK(path.disconnect[1] == &old_one);
+
+    // Competing blockchain branches.
+    BOOST_REQUIRE(BuildHybridRecoveryPath(
+        &old_two, &new_three, path));
+
+    BOOST_CHECK(path.ancestor == &ancestor);
+
+    BOOST_REQUIRE_EQUAL(path.disconnect.size(), 2U);
+    BOOST_CHECK(path.disconnect[0] == &old_two);
+    BOOST_CHECK(path.disconnect[1] == &old_one);
+
+    BOOST_REQUIRE_EQUAL(path.connect.size(), 3U);
+    BOOST_CHECK(path.connect[0] == &new_one);
+    BOOST_CHECK(path.connect[1] == &new_two);
+    BOOST_CHECK(path.connect[2] == &new_three);
+
+    // Reject missing endpoints.
+    BOOST_CHECK(!BuildHybridRecoveryPath(
+        nullptr, &new_three, path));
+
+    BOOST_CHECK(!BuildHybridRecoveryPath(
+        &old_two, nullptr, path));
+
+    // Reject missing parent.
+    new_two.pprev = nullptr;
+
+    BOOST_CHECK(!BuildHybridRecoveryPath(
+        &old_two, &new_three, path));
+
+    new_two.pprev = &new_one;
+
+    // Reject incorrect parent height.
+    new_one.nHeight--;
+
+    BOOST_CHECK(!BuildHybridRecoveryPath(
+        &old_two, &new_three, path));
+
+    new_one.nHeight++;
+
+    // Reject insufficiently validated parent.
+    new_one.nStatus = BLOCK_VALID_TRANSACTIONS;
+
+    BOOST_CHECK(!BuildHybridRecoveryPath(
+        &old_two, &new_three, path));
+
+    // Reject assumed-valid parent.
+    new_one.nStatus =
+        BLOCK_VALID_SCRIPTS | BLOCK_ASSUMED_VALID;
+
+    BOOST_CHECK(!BuildHybridRecoveryPath(
+        &old_two, &new_three, path));
+
+    new_one.nStatus = BLOCK_VALID_SCRIPTS;
+
+    // Reject invalid common ancestor.
+    ancestor.nStatus = BLOCK_VALID_TRANSACTIONS;
+
+    BOOST_CHECK(!BuildHybridRecoveryPath(
+        &old_two, &new_three, path));
+
+    ancestor.nStatus = BLOCK_VALID_SCRIPTS;
+
+    // Failed recovery must preserve previous output.
+    BOOST_CHECK(path.ancestor == &ancestor);
+    BOOST_REQUIRE_EQUAL(path.disconnect.size(), 2U);
+    BOOST_REQUIRE_EQUAL(path.connect.size(), 3U);
+    BOOST_CHECK(path.disconnect[0] == &old_two);
+    BOOST_CHECK(path.connect[2] == &new_three);
+
+    // Reject unrelated chains.
+    CBlockIndex unrelated;
+    unrelated.nHeight = 49999;
+    unrelated.nStatus = BLOCK_VALID_SCRIPTS;
+
+    BOOST_CHECK(!BuildHybridRecoveryPath(
+        &old_two, &unrelated, path));
+
+    // Identical endpoints require no changes.
+    BOOST_REQUIRE(BuildHybridRecoveryPath(
+        &old_two, &old_two, path));
+
+    BOOST_CHECK(path.ancestor == &old_two);
+    BOOST_CHECK(path.disconnect.empty());
+    BOOST_CHECK(path.connect.empty());
+}
