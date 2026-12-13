@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 //
 #include <chainparams.h>
+#include <consensus/hybrid_db_journal.h>
 #include <consensus/validation.h>
 #include <random.h>
 #include <rpc/blockchain.h>
@@ -185,6 +186,183 @@ BOOST_AUTO_TEST_CASE(hybrid_production_recovery_security)
 
         BOOST_CHECK(
             chainstate.CoinsDB().GetBestBlock() == tip);
+
+        BOOST_CHECK(
+            chainstate.CoinsDB().GetHeadBlocks().empty());
+    }
+}
+
+BOOST_AUTO_TEST_CASE(hybrid_production_recovery_rejection)
+{
+    using namespace Consensus::Hybrid;
+
+    ChainstateManager& manager = *Assert(m_node.chainman);
+    CTxMemPool& mempool = *Assert(m_node.mempool);
+
+    Chainstate& chainstate = WITH_LOCK(
+        cs_main, return manager.InitializeChainstate(&mempool));
+
+    const fs::path db_name{"hybrid-recovery-rejection"};
+
+    const auto reopen = [&]() {
+        LOCK(cs_main);
+        chainstate.ResetCoinsViews();
+        chainstate.InitCoinsDB(
+            1 << 23, false, false, db_name);
+    };
+
+    reopen();
+
+    BOOST_REQUIRE(chainstate.ReplayBlocks());
+
+    const auto path = WITH_LOCK(
+        cs_main, return chainstate.CoinsDB().StoragePath());
+
+    BOOST_REQUIRE(path.has_value());
+
+    DBParams params{
+        .path = *path,
+        .cache_bytes = 1 << 20,
+        .memory_only = false,
+        .wipe_data = false,
+        .obfuscate = true
+    };
+
+    constexpr uint8_t BEST{'B'};
+    constexpr uint8_t HEADS{'H'};
+
+    uint256 old_tip;
+    uint256 new_tip;
+
+    old_tip.SetHex("49999");
+    new_tip.SetHex("50000");
+
+    const auto close = [&]() {
+        LOCK(cs_main);
+        chainstate.ResetCoinsViews();
+    };
+
+    HybridDBTransition transition;
+    transition.old_tip = old_tip;
+    transition.new_tip = new_tip;
+
+    BOOST_REQUIRE(ValidateHybridDBTransition(transition));
+
+    // Valid pending journal must block ordinary recovery.
+    close();
+
+    {
+        CDBWrapper db(params);
+        BOOST_REQUIRE(db.Write(BEST, old_tip, true));
+        BOOST_REQUIRE(BeginHybridTransition(db, transition));
+    }
+
+    reopen();
+
+    BOOST_CHECK(!chainstate.ReplayBlocks());
+
+    // Rejected recovery must preserve the journal.
+    close();
+
+    {
+        CDBWrapper db(params);
+
+        HybridDBTransition stored;
+
+        BOOST_REQUIRE(
+            ReadHybridTransition(db, stored) ==
+            HybridStorageReadResult::FOUND);
+
+        BOOST_CHECK(stored.old_tip == old_tip);
+        BOOST_CHECK(stored.new_tip == new_tip);
+
+        uint256 best;
+        BOOST_REQUIRE(db.ReadExact(BEST, best));
+        BOOST_CHECK(best == old_tip);
+
+        // Replace with a deliberately truncated journal.
+        BOOST_REQUIRE(db.Write(
+            DB_HYBRID_TRANSITION, uint8_t{1}, true));
+    }
+
+    reopen();
+
+    BOOST_CHECK(!chainstate.ReplayBlocks());
+
+    close();
+
+    {
+        CDBWrapper db(params);
+
+        uint8_t corrupted{0};
+
+        BOOST_REQUIRE(db.ReadExact(
+            DB_HYBRID_TRANSITION, corrupted));
+
+        BOOST_CHECK_EQUAL(corrupted, 1);
+
+        // Remove journal only inside this isolated test.
+        BOOST_REQUIRE(db.Erase(
+            DB_HYBRID_TRANSITION, true));
+
+        // Conflicting recovery markers.
+        BOOST_REQUIRE(db.Write(
+            HEADS,
+            std::vector<uint256>{new_tip, old_tip},
+            true));
+    }
+
+    reopen();
+
+    BOOST_CHECK(!chainstate.ReplayBlocks());
+
+    close();
+
+    {
+        CDBWrapper db(params);
+
+        BOOST_CHECK(db.Exists(BEST));
+        BOOST_CHECK(db.Exists(HEADS));
+
+        BOOST_REQUIRE(db.Erase(BEST, true));
+
+        // Malformed recovery marker.
+        BOOST_REQUIRE(db.Write(
+            HEADS, uint8_t{1}, true));
+    }
+
+    reopen();
+
+    BOOST_CHECK(!chainstate.ReplayBlocks());
+
+    close();
+
+    {
+        CDBWrapper db(params);
+
+        uint8_t corrupted{0};
+
+        BOOST_REQUIRE(db.ReadExact(HEADS, corrupted));
+        BOOST_CHECK_EQUAL(corrupted, 1);
+
+        BOOST_REQUIRE(db.Erase(HEADS, true));
+        BOOST_REQUIRE(db.Write(BEST, old_tip, true));
+    }
+
+    reopen();
+
+    // Ordinary recovery works again after restoring
+    // the clean test database.
+    BOOST_REQUIRE(chainstate.ReplayBlocks());
+
+    {
+        LOCK(cs_main);
+
+        BOOST_CHECK(
+            chainstate.CoinsDB().GetBestBlock() == old_tip);
+
+        BOOST_CHECK(
+            !chainstate.CoinsDB().HasPendingHybridTransition());
 
         BOOST_CHECK(
             chainstate.CoinsDB().GetHeadBlocks().empty());
