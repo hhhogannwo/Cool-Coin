@@ -13,6 +13,7 @@
 #include <test/util/setup_common.h>
 #include <uint256.h>
 #include <validation.h>
+#include <txdb.h>
 
 #include <vector>
 
@@ -138,6 +139,56 @@ BOOST_FIXTURE_TEST_CASE(chainstate_update_tip, TestChain100Setup)
     // validation chain.
     BOOST_CHECK(block_added);
     BOOST_CHECK_EQUAL(curr_tip, ::g_best_block);
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_production_recovery_security)
+{
+    ChainstateManager& manager = *Assert(m_node.chainman);
+    CTxMemPool& mempool = *Assert(m_node.mempool);
+
+    Chainstate& chainstate = WITH_LOCK(
+        cs_main, return manager.InitializeChainstate(&mempool));
+
+    chainstate.InitCoinsDB(
+        /*cache_size_bytes=*/1 << 23,
+        /*in_memory=*/true,
+        /*should_wipe=*/false);
+
+    // A fresh database must allow ordinary startup.
+    BOOST_REQUIRE(chainstate.ReplayBlocks());
+
+    uint256 tip;
+    tip.SetHex("123456");
+
+    {
+        LOCK(cs_main);
+
+        CCoinsViewCache cache(&chainstate.CoinsDB());
+
+        cache.SetBestBlock(tip);
+
+        BOOST_REQUIRE(cache.Flush());
+
+        BOOST_CHECK(
+            chainstate.CoinsDB().GetBestBlock() == tip);
+
+        BOOST_CHECK(
+            !chainstate.CoinsDB().HasPendingHybridTransition());
+    }
+
+    // A clean database must allow ordinary recovery.
+    BOOST_REQUIRE(chainstate.ReplayBlocks());
+
+    {
+        LOCK(cs_main);
+
+        BOOST_CHECK(
+            chainstate.CoinsDB().GetBestBlock() == tip);
+
+        BOOST_CHECK(
+            chainstate.CoinsDB().GetHeadBlocks().empty());
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()
