@@ -8,6 +8,7 @@
 
 #include <coins.h>
 #include <consensus/hybrid_chainstate_storage.h>
+#include <consensus/hybrid_db_transition.h>
 #include <dbwrapper.h>
 #include <kernel/cs_main.h>
 #include <sync.h>
@@ -66,6 +67,11 @@ public:
     std::vector<uint256> GetHeadBlocks() const override;
 
     bool HasPendingHybridTransition() const;
+
+    Consensus::Hybrid::HybridStorageReadResult
+    ReadPendingHybridTransition(
+        Consensus::Hybrid::HybridDBTransition& transition) const;
+
 
     // Experimental recovery marker validation.
     // Distinguishes missing records from malformed records.

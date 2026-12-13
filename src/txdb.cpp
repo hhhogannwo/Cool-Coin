@@ -298,3 +298,11 @@ bool CCoinsViewDB::HasPendingHybridTransition() const
     return m_db->Exists(
         Consensus::Hybrid::DB_HYBRID_TRANSITION);
 }
+
+Consensus::Hybrid::HybridStorageReadResult
+CCoinsViewDB::ReadPendingHybridTransition(
+    Consensus::Hybrid::HybridDBTransition& transition) const
+{
+    return Consensus::Hybrid::ReadHybridTransition(
+        *m_db, transition);
+}

@@ -6398,3 +6398,121 @@ BOOST_FIXTURE_TEST_CASE(
             db, duplicate, transition));
     }
 }
+
+BOOST_FIXTURE_TEST_CASE(hybrid_utxo_journal_reader_security, BasicTestingSetup)
+{
+    using namespace Consensus::Hybrid;
+
+    DBParams params{
+        .path = m_args.GetDataDirNet() / "hybrid-journal-reader",
+        .cache_bytes = 1 << 20,
+        .memory_only = false,
+        .wipe_data = false,
+        .obfuscate = true
+    };
+
+    uint256 old_tip;
+    uint256 new_tip;
+    uint256 sentinel;
+
+    old_tip.SetHex("49999");
+    new_tip.SetHex("50000");
+    sentinel.SetHex("99999");
+
+    HybridDBTransition transition;
+    transition.old_tip = old_tip;
+    transition.new_tip = new_tip;
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, new_tip, 50000, {}, undo));
+
+    transition.next = ledger.Snapshot();
+    transition.added_undo.push_back(undo);
+
+    HybridDBTransition output;
+    output.new_tip = sentinel;
+
+    // Missing journal must preserve output.
+    {
+        CCoinsViewDB db(params, {});
+
+        BOOST_CHECK(!db.HasPendingHybridTransition());
+
+        BOOST_CHECK(
+            db.ReadPendingHybridTransition(output) ==
+            HybridStorageReadResult::MISSING);
+
+        BOOST_CHECK(output.new_tip == sentinel);
+    }
+
+    // Persist a valid journal.
+    {
+        CDBWrapper db(params);
+        BOOST_REQUIRE(BeginHybridTransition(db, transition));
+    }
+
+    // Read through the production database interface.
+    {
+        CCoinsViewDB db(params, {});
+
+        BOOST_CHECK(db.HasPendingHybridTransition());
+
+        BOOST_REQUIRE(
+            db.ReadPendingHybridTransition(output) ==
+            HybridStorageReadResult::FOUND);
+
+        BOOST_CHECK(output.old_tip == old_tip);
+        BOOST_CHECK(output.new_tip == new_tip);
+        BOOST_CHECK(output.next.tip == new_tip);
+        BOOST_CHECK_EQUAL(output.next.height, 50000U);
+        BOOST_REQUIRE_EQUAL(output.added_undo.size(), 1U);
+        BOOST_CHECK(output.added_undo[0].block == new_tip);
+    }
+
+    // Reject a truncated journal.
+    {
+        CDBWrapper db(params);
+
+        BOOST_REQUIRE(db.Write(
+            DB_HYBRID_TRANSITION, uint8_t{0}, true));
+    }
+
+    {
+        CCoinsViewDB db(params, {});
+
+        output.new_tip = sentinel;
+
+        BOOST_CHECK(db.HasPendingHybridTransition());
+
+        BOOST_CHECK(
+            db.ReadPendingHybridTransition(output) ==
+            HybridStorageReadResult::INVALID);
+
+        BOOST_CHECK(output.new_tip == sentinel);
+    }
+
+    // Reject trailing bytes.
+    {
+        CDBWrapper db(params);
+
+        BOOST_REQUIRE(db.Write(
+            DB_HYBRID_TRANSITION,
+            std::make_pair(transition, uint8_t{42}),
+            true));
+    }
+
+    {
+        CCoinsViewDB db(params, {});
+
+        BOOST_CHECK(db.HasPendingHybridTransition());
+
+        BOOST_CHECK(
+            db.ReadPendingHybridTransition(output) ==
+            HybridStorageReadResult::INVALID);
+
+        BOOST_CHECK(output.new_tip == sentinel);
+    }
+}
