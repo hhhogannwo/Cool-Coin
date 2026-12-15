@@ -7222,3 +7222,114 @@ BOOST_AUTO_TEST_CASE(hybrid_multi_block_recovery_security)
     // Original recovery remains valid after rejection tests.
     BOOST_CHECK(verify(blocks));
 }
+
+BOOST_AUTO_TEST_CASE(hybrid_recovery_rollback_security)
+{
+    using namespace Consensus::Hybrid;
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+
+    uint256 h0, h1, h2, wrong;
+    h0.SetHex("49999");
+    h1.SetHex("50000");
+    h2.SetHex("50001");
+    wrong.SetHex("99999");
+
+    StakeEvent bond{};
+    bond.type = StakeEventType::BOND;
+    bond.validator = "rollback-validator";
+    bond.outpoint.txid.SetHex("abcd");
+    bond.outpoint.vout = 1;
+    bond.committed = 1000 * COIN;
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo1, undo2;
+
+    const HeightStakeSnapshot empty{};
+
+    BOOST_REQUIRE(ApplyHybridTransition(
+        params, ledger, h0, 49999,
+        h0, h1, 50000, {bond}, undo1));
+
+    const auto first = ledger.Snapshot();
+
+    BOOST_REQUIRE(ApplyHybridTransition(
+        params, ledger, h1, 50000,
+        h1, h2, 50001, {}, undo2));
+
+    const auto second = ledger.Snapshot();
+
+    HeightStakeSnapshot output;
+
+    // Valid post-activation rollback.
+    BOOST_REQUIRE(VerifyHybridRecoveryRollback(
+        params, second, h1, 50000,
+        h2, 50001, {}, undo2, output));
+
+    BOOST_CHECK(EqualHybridRecoveryContent(
+        output, first));
+
+    // Reject manipulated previous staking balance.
+    auto bad_undo = undo2;
+    bad_undo.previous_bonds.at(
+        bond.validator).committed += COIN;
+
+    BOOST_CHECK(!VerifyHybridRecoveryRollback(
+        params, second, h1, 50000,
+        h2, 50001, {}, bad_undo, output));
+
+    // Reject incorrect block identity.
+    BOOST_CHECK(!VerifyHybridRecoveryRollback(
+        params, second, h1, 50000,
+        wrong, 50001, {}, undo2, output));
+
+    // Reject incorrect parent identity.
+    BOOST_CHECK(!VerifyHybridRecoveryRollback(
+        params, second, wrong, 50000,
+        h2, 50001, {}, undo2, output));
+
+    // Reject incorrect height.
+    BOOST_CHECK(!VerifyHybridRecoveryRollback(
+        params, second, h1, 50000,
+        h2, 50002, {}, undo2, output));
+
+    // Reject manipulated current state.
+    auto bad_current = second;
+    bad_current.bonds.at(
+        bond.validator).committed += COIN;
+
+    BOOST_CHECK(!VerifyHybridRecoveryRollback(
+        params, bad_current, h1, 50000,
+        h2, 50001, {}, undo2, output));
+
+    // Failed verification preserves output.
+    BOOST_CHECK(EqualHybridRecoveryContent(
+        output, first));
+
+    // Reject missing activation staking event.
+    BOOST_CHECK(!VerifyHybridRecoveryRollback(
+        params, first, h0, 49999,
+        h1, 50000, {}, undo1, output));
+
+    // Reject manipulated historical event.
+    auto bad_bond = bond;
+    bad_bond.committed += COIN;
+
+    BOOST_CHECK(!VerifyHybridRecoveryRollback(
+        params, first, h0, 49999,
+        h1, 50000, {bad_bond}, undo1, output));
+
+    // Valid rollback across activation boundary.
+    BOOST_REQUIRE(VerifyHybridRecoveryRollback(
+        params, first, h0, 49999,
+        h1, 50000, {bond}, undo1, output));
+
+    BOOST_CHECK(EqualHybridRecoveryContent(
+        output, empty));
+
+    BOOST_CHECK(!output.initialized);
+    BOOST_CHECK(output.tip.IsNull());
+    BOOST_CHECK(output.bonds.empty());
+    BOOST_CHECK(output.claims.empty());
+}

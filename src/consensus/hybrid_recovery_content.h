@@ -138,6 +138,60 @@ inline bool CheckHybridMultiBlockRecovery(
         current, expected_final);
 }
 
+// Requires independently authenticated historical events.
+// Verify rollback by replaying the disconnected block.
+// Preserve the output if verification fails.
+inline bool VerifyHybridRecoveryRollback(
+    const Consensus::Params& params,
+    const HeightStakeSnapshot& current,
+    const uint256& parent,
+    int parent_height,
+    const uint256& block,
+    int height,
+    const std::vector<StakeEvent>& events,
+    const HeightBlockUndo& undo,
+    HeightStakeSnapshot& output)
+{
+    if (!params.IsHybridActive(height) ||
+        !current.initialized ||
+        undo.block != block)
+        return false;
+
+    if (!CheckHybridDBConsistency(
+            params, current, block, height))
+        return false;
+
+    HeightStakeLedger ledger;
+
+    if (!ledger.Restore(current))
+        return false;
+
+    if (!ledger.Disconnect(undo))
+        return false;
+
+    const auto previous = ledger.Snapshot();
+
+    if (!CheckHybridDBConsistency(
+            params, previous, parent, parent_height))
+        return false;
+
+    if (!CheckHybridRecoveryContent(
+            params,
+            previous,
+            parent,
+            parent_height,
+            block,
+            height,
+            events,
+            undo,
+            current))
+        return false;
+
+    output = previous;
+
+    return true;
+}
+
 } // namespace Consensus::Hybrid
 
 #endif
