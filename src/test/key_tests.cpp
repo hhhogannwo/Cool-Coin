@@ -7544,3 +7544,90 @@ BOOST_AUTO_TEST_CASE(hybrid_reorganization_content_security)
         old_branch, new_branch,
         old_snapshot, new_snapshot));
 }
+
+BOOST_AUTO_TEST_CASE(hybrid_recovery_identity_security)
+{
+    using namespace Consensus::Hybrid;
+
+    LOCK(cs_main);
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+
+    uint256 h0, h1, h2, null_hash;
+    h0.SetHex("49998");
+    h1.SetHex("49999");
+    h2.SetHex("60000");
+
+    CBlockIndex ancestor;
+    CBlockIndex old_index;
+    CBlockIndex new_index;
+
+    ancestor.nHeight = 49998;
+    ancestor.nStatus = BLOCK_VALID_SCRIPTS;
+    ancestor.phashBlock = &h0;
+
+    old_index.nHeight = 49999;
+    old_index.nStatus = BLOCK_VALID_SCRIPTS;
+    old_index.phashBlock = &h1;
+    old_index.pprev = &ancestor;
+
+    new_index.nHeight = 49999;
+    new_index.nStatus = BLOCK_VALID_SCRIPTS;
+    new_index.phashBlock = &h2;
+    new_index.pprev = &ancestor;
+
+    HybridDBTransition transition;
+    transition.old_tip = h1;
+    transition.new_tip = h2;
+
+    BOOST_REQUIRE(CheckHybridRecoveryHistory(
+        transition, &old_index, &new_index));
+
+    BOOST_REQUIRE(CheckHybridRecoveryUndoPath(
+        params, transition, &old_index, &new_index));
+
+    old_index.phashBlock = nullptr;
+
+    BOOST_CHECK(!CheckHybridRecoveryHistory(
+        transition, &old_index, &new_index));
+
+    old_index.phashBlock = &null_hash;
+
+    BOOST_CHECK(!CheckHybridRecoveryHistory(
+        transition, &old_index, &new_index));
+
+    old_index.phashBlock = &h1;
+
+    new_index.phashBlock = nullptr;
+
+    BOOST_CHECK(!CheckHybridRecoveryHistory(
+        transition, &old_index, &new_index));
+
+    new_index.phashBlock = &h2;
+
+    ancestor.phashBlock = nullptr;
+
+    BOOST_CHECK(!CheckHybridRecoveryUndoPath(
+        params, transition, &old_index, &new_index));
+
+    ancestor.phashBlock = &null_hash;
+
+    BOOST_CHECK(!CheckHybridRecoveryUndoPath(
+        params, transition, &old_index, &new_index));
+
+    ancestor.phashBlock = &h1;
+
+    BOOST_CHECK(!CheckHybridRecoveryUndoPath(
+        params, transition, &old_index, &new_index));
+
+    ancestor.phashBlock = &h2;
+
+    BOOST_CHECK(!CheckHybridRecoveryUndoPath(
+        params, transition, &old_index, &new_index));
+
+    ancestor.phashBlock = &h0;
+
+    BOOST_REQUIRE(CheckHybridRecoveryUndoPath(
+        params, transition, &old_index, &new_index));
+}

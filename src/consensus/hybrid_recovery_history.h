@@ -44,6 +44,14 @@ inline bool CheckHybridRecoveryHistory(
         !IsValidatedRecoveryBlock(new_index))
         return false;
 
+    if (!old_index->phashBlock ||
+        !new_index->phashBlock)
+        return false;
+
+    if (old_index->GetBlockHash().IsNull() ||
+        new_index->GetBlockHash().IsNull())
+        return false;
+
     if (old_index->GetBlockHash() != transition.old_tip ||
         new_index->GetBlockHash() != transition.new_tip)
         return false;
@@ -159,6 +167,13 @@ inline bool CheckHybridRecoveryUndoPath(
     std::vector<uint256> expected_removed;
     std::vector<const CBlockIndex*> expected_added;
     std::set<uint256> visited;
+
+    if (!path.ancestor ||
+        !path.ancestor->phashBlock ||
+        path.ancestor->GetBlockHash().IsNull())
+        return false;
+
+    visited.insert(path.ancestor->GetBlockHash());
 
     for (const auto* index : path.disconnect) {
         if (!index->phashBlock ||
