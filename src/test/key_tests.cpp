@@ -7631,3 +7631,104 @@ BOOST_AUTO_TEST_CASE(hybrid_recovery_identity_security)
     BOOST_REQUIRE(CheckHybridRecoveryUndoPath(
         params, transition, &old_index, &new_index));
 }
+
+BOOST_FIXTURE_TEST_CASE(hybrid_utxo_writer_marker_security, BasicTestingSetup)
+{
+    const DBParams params{
+        .path = m_args.GetDataDirNet() / "hybrid-writer-markers",
+        .cache_bytes = 1 << 20,
+        .memory_only = false,
+        .wipe_data = false,
+        .obfuscate = false
+    };
+
+    constexpr uint8_t BEST{'B'};
+    constexpr uint8_t HEADS{'H'};
+
+    uint256 old_tip, new_tip, wrong_tip;
+
+    old_tip.SetHex("49999");
+    new_tip.SetHex("50000");
+    wrong_tip.SetHex("60000");
+
+    {
+        CDBWrapper db(params);
+        BOOST_REQUIRE(db.Write(BEST, old_tip));
+        BOOST_REQUIRE(db.Write(
+            HEADS,
+            std::vector<uint256>{new_tip, old_tip}));
+    }
+
+    // Reject conflicting recovery markers.
+    {
+        CCoinsViewDB db(params, {});
+        CCoinsViewCache cache(&db);
+        cache.SetBestBlock(new_tip);
+
+        BOOST_CHECK(!cache.Flush());
+    }
+
+    // Verify rejected writes preserve existing markers.
+    {
+        CDBWrapper db(params);
+
+        uint256 stored;
+        std::vector<uint256> heads;
+
+        BOOST_REQUIRE(db.ReadExact(BEST, stored));
+        BOOST_CHECK(stored == old_tip);
+
+        BOOST_REQUIRE(db.ReadExact(HEADS, heads));
+        BOOST_REQUIRE_EQUAL(heads.size(), 2U);
+        BOOST_CHECK(heads[0] == new_tip);
+        BOOST_CHECK(heads[1] == old_tip);
+
+        BOOST_REQUIRE(db.Erase(BEST));
+    }
+
+    // Reject incorrect recovery target.
+    {
+        CCoinsViewDB db(params, {});
+        CCoinsViewCache cache(&db);
+        cache.SetBestBlock(wrong_tip);
+
+        BOOST_CHECK(!cache.Flush());
+    }
+
+    // Reject malformed recovery markers.
+    {
+        CDBWrapper db(params);
+
+        BOOST_REQUIRE(db.Write(
+            HEADS,
+            std::vector<uint256>{new_tip}));
+    }
+
+    {
+        CCoinsViewDB db(params, {});
+        CCoinsViewCache cache(&db);
+        cache.SetBestBlock(new_tip);
+
+        BOOST_CHECK(!cache.Flush());
+    }
+
+    // Restore valid interrupted recovery markers.
+    {
+        CDBWrapper db(params);
+
+        BOOST_REQUIRE(db.Write(
+            HEADS,
+            std::vector<uint256>{new_tip, old_tip}));
+    }
+
+    // Verify valid recovery can complete.
+    {
+        CCoinsViewDB db(params, {});
+        CCoinsViewCache cache(&db);
+        cache.SetBestBlock(new_tip);
+
+        BOOST_REQUIRE(cache.Flush());
+        BOOST_CHECK(db.GetBestBlock() == new_tip);
+        BOOST_CHECK(db.GetHeadBlocks().empty());
+    }
+}

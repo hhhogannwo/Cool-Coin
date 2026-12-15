@@ -103,17 +103,21 @@ bool CCoinsViewDB::BatchWrite(CCoinsMap &mapCoins, const uint256 &hashBlock, boo
     size_t changed = 0;
     assert(!hashBlock.IsNull());
 
-    uint256 old_tip = GetBestBlock();
-    if (old_tip.IsNull()) {
-        // We may be in the middle of replaying.
-        std::vector<uint256> old_heads = GetHeadBlocks();
-        if (old_heads.size() == 2) {
-            if (old_heads[0] != hashBlock) {
-                LogPrintLevel(BCLog::COINDB, BCLog::Level::Error, "The coins database detected an inconsistent state, likely due to a previous crash or shutdown. You will need to restart bitcoind with the -reindex-chainstate or -reindex configuration option.\n");
-            }
-            assert(old_heads[0] == hashBlock);
-            old_tip = old_heads[1];
+    uint256 old_tip;
+    std::vector<uint256> old_heads;
+
+    if (!ReadRecoveryMarkers(old_tip, old_heads)) {
+        LogPrintf("Invalid UTXO database recovery markers.\n");
+        return false;
+    }
+
+    if (!old_heads.empty()) {
+        if (old_heads[0] != hashBlock) {
+            LogPrintf("UTXO recovery target mismatch.\n");
+            return false;
         }
+
+        old_tip = old_heads[1];
     }
 
     // In the first batch, mark the database as being in the middle of a
