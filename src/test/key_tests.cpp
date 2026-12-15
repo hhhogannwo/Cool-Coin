@@ -1,3 +1,4 @@
+#include <consensus/hybrid_recovery_content.h>
 #include <consensus/hybrid_recovery_history.h>
 #include <consensus/hybrid_utxo_journal.h>
 #include <consensus/hybrid_db_journal.h>
@@ -6935,4 +6936,138 @@ BOOST_AUTO_TEST_CASE(hybrid_recovery_undo_path_security)
 
     BOOST_CHECK(CheckHybridRecoveryUndoPath(
         params, active, &first, &second));
+}
+
+BOOST_AUTO_TEST_CASE(hybrid_recovery_content_security)
+{
+    using namespace Consensus::Hybrid;
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+
+    uint256 parent;
+    uint256 block;
+    uint256 next_block;
+    uint256 wrong;
+
+    parent.SetHex("4999");
+    block.SetHex("5000");
+    next_block.SetHex("5001");
+    wrong.SetHex("9999");
+
+    HeightStakeLedger ledger;
+    const auto previous = ledger.Snapshot();
+
+    StakeEvent event{};
+    event.type = StakeEventType::BOND;
+    event.validator = "recovery-validator";
+    event.outpoint.txid.SetHex("abcd");
+    event.outpoint.vout = 1;
+    event.committed = 1000 * COIN;
+
+    std::vector<StakeEvent> events{event};
+
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ApplyHybridTransition(
+        params, ledger, parent, 49999,
+        parent, block, 50000, events, undo));
+
+    const auto snapshot = ledger.Snapshot();
+
+    // Accept authentic activation content.
+    BOOST_CHECK(CheckHybridRecoveryContent(
+        params, previous, parent, 49999,
+        block, 50000, events, undo, snapshot));
+
+    // Reject incorrect undo block.
+    auto bad_undo = undo;
+    bad_undo.block = wrong;
+
+    BOOST_CHECK(!CheckHybridRecoveryContent(
+        params, previous, parent, 49999,
+        block, 50000, events, bad_undo, snapshot));
+
+    // Reject altered undo height.
+    bad_undo = undo;
+    bad_undo.previous_height++;
+
+    BOOST_CHECK(!CheckHybridRecoveryContent(
+        params, previous, parent, 49999,
+        block, 50000, events, bad_undo, snapshot));
+
+    // Reject altered staking balance.
+    auto bad_snapshot = snapshot;
+    bad_snapshot.bonds.at(event.validator).committed += COIN;
+
+    BOOST_CHECK(!CheckHybridRecoveryContent(
+        params, previous, parent, 49999,
+        block, 50000, events, undo, bad_snapshot));
+
+    // Reject missing collateral claims.
+    bad_snapshot = snapshot;
+    bad_snapshot.claims.clear();
+
+    BOOST_CHECK(!CheckHybridRecoveryContent(
+        params, previous, parent, 49999,
+        block, 50000, events, undo, bad_snapshot));
+
+    // Reject incorrect snapshot block.
+    bad_snapshot = snapshot;
+    bad_snapshot.tip = wrong;
+
+    BOOST_CHECK(!CheckHybridRecoveryContent(
+        params, previous, parent, 49999,
+        block, 50000, events, undo, bad_snapshot));
+
+    // Reject changed historical staking events.
+    auto changed_events = events;
+    changed_events[0].committed += COIN;
+
+    BOOST_CHECK(!CheckHybridRecoveryContent(
+        params, previous, parent, 49999,
+        block, 50000, changed_events, undo, snapshot));
+
+    // Reject omitted historical events.
+    BOOST_CHECK(!CheckHybridRecoveryContent(
+        params, previous, parent, 49999,
+        block, 50000, {}, undo, snapshot));
+
+    // Reject incorrect block height.
+    BOOST_CHECK(!CheckHybridRecoveryContent(
+        params, previous, parent, 49998,
+        block, 50000, events, undo, snapshot));
+
+    // Verify recovery after activation.
+    HeightBlockUndo next_undo;
+
+    BOOST_REQUIRE(ApplyHybridTransition(
+        params, ledger, block, 50000,
+        block, next_block, 50001, {}, next_undo));
+
+    const auto next_snapshot = ledger.Snapshot();
+
+    BOOST_CHECK(CheckHybridRecoveryContent(
+        params, snapshot, block, 50000,
+        next_block, 50001, {},
+        next_undo, next_snapshot));
+
+    // Reject corrupted historical undo balances.
+    bad_undo = next_undo;
+    bad_undo.previous_bonds.at(
+        event.validator).committed += COIN;
+
+    BOOST_CHECK(!CheckHybridRecoveryContent(
+        params, snapshot, block, 50000,
+        next_block, 50001, {},
+        bad_undo, next_snapshot));
+
+    // Reject corrupted historical collateral.
+    bad_undo = next_undo;
+    bad_undo.previous_claims.clear();
+
+    BOOST_CHECK(!CheckHybridRecoveryContent(
+        params, snapshot, block, 50000,
+        next_block, 50001, {},
+        bad_undo, next_snapshot));
 }
