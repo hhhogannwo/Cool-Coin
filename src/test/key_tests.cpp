@@ -1,3 +1,4 @@
+#include <consensus/hybrid_block_auth.h>
 #include <consensus/hybrid_recovery_content.h>
 #include <consensus/hybrid_recovery_history.h>
 #include <consensus/hybrid_utxo_journal.h>
@@ -7911,4 +7912,133 @@ BOOST_FIXTURE_TEST_CASE(hybrid_embedded_exit_security, BasicTestingSetup)
         view, empty, genesis, 200, 201));
 
     BOOST_REQUIRE(verify(tx));
+}
+
+BOOST_AUTO_TEST_CASE(hybrid_block_authorization_security)
+{
+    using namespace Consensus::Hybrid;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-block-auth-test",
+         .cache_bytes = 1 << 20,
+         .memory_only = true}, {}};
+
+    CCoinsViewCache view(&db);
+    HeightStakeLedger ledger;
+
+    uint256 parent;
+    uint256 genesis;
+    uint256 wrong;
+
+    parent.SetHex("49999");
+    genesis.SetHex("1234");
+    wrong.SetHex("5678");
+
+    view.SetBestBlock(parent);
+
+    CBlock block;
+    block.hashPrevBlock = parent;
+
+    BOOST_CHECK(!CheckBlockStakeAuthorization(
+        block, view, ledger, genesis, 49999, 50000));
+
+    CMutableTransaction tx;
+    tx.vin.resize(1);
+    tx.vout.resize(1);
+    tx.vout[0].nValue = 0;
+
+    block.vtx.push_back(MakeTransactionRef(tx));
+
+    BOOST_CHECK(CheckBlockStakeAuthorization(
+        block, view, ledger, genesis, 49999, 50000));
+
+    BOOST_CHECK(!CheckBlockStakeAuthorization(
+        block, view, ledger, uint256{}, 49999, 50000));
+
+    BOOST_CHECK(!CheckBlockStakeAuthorization(
+        block, view, ledger, genesis, 49999, 50001));
+
+    BOOST_CHECK(!CheckBlockStakeAuthorization(
+        block, view, ledger, genesis, 49999, 49999));
+
+    block.hashPrevBlock = wrong;
+
+    BOOST_CHECK(!CheckBlockStakeAuthorization(
+        block, view, ledger, genesis, 49999, 50000));
+
+    block.hashPrevBlock = parent;
+    block.vtx.push_back(CTransactionRef{});
+
+    BOOST_CHECK(!CheckBlockStakeAuthorization(
+        block, view, ledger, genesis, 49999, 50000));
+}
+
+BOOST_AUTO_TEST_CASE(hybrid_block_collateral_security)
+{
+    using namespace Consensus::Hybrid;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-block-collateral-test",
+         .cache_bytes = 1 << 20,
+         .memory_only = true}, {}};
+
+    CCoinsViewCache view(&db);
+    HeightStakeLedger ledger;
+
+    uint256 parent;
+    uint256 genesis;
+
+    parent.SetHex("50000");
+    genesis.SetHex("1234");
+
+    StakeEvent bond{};
+    bond.type = StakeEventType::BOND;
+    bond.validator = "collateral-validator";
+    bond.outpoint.txid.SetHex("abcd");
+    bond.outpoint.vout = 0;
+    bond.committed = 1000 * COIN;
+
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, parent, 50000, {bond}, undo));
+
+    view.SetBestBlock(parent);
+
+    CBlock block;
+    block.hashPrevBlock = parent;
+
+    CMutableTransaction tx;
+    tx.vin.resize(1);
+    tx.vout.resize(1);
+    tx.vout[0].nValue = 0;
+
+    block.vtx.push_back(MakeTransactionRef(tx));
+
+    BOOST_CHECK(CheckBlockStakeAuthorization(
+        block, view, ledger, genesis, 50000, 50001));
+
+    tx.vin[0].prevout = COutPoint(
+        Txid::FromUint256(bond.outpoint.txid),
+        bond.outpoint.vout);
+
+    block.vtx[0] = MakeTransactionRef(tx);
+
+    BOOST_CHECK(!CheckBlockStakeAuthorization(
+        block, view, ledger, genesis, 50000, 50001));
+
+    StakeEnvelope intent{};
+    intent.intent = StakeIntent::BOND;
+    intent.outpoint = bond.outpoint;
+    intent.validator_id.SetHex("1234");
+
+    tx.vin[0].prevout.SetNull();
+
+    tx.vout[0].scriptPubKey =
+        EncodeStakeEnvelope(intent);
+
+    block.vtx[0] = MakeTransactionRef(tx);
+
+    BOOST_CHECK(!CheckBlockStakeAuthorization(
+        block, view, ledger, genesis, 50000, 50001));
 }
