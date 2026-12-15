@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <txdb.h>
+#include <consensus/hybrid_utxo_journal.h>
 
 #include <coins.h>
 #include <consensus/hybrid_db_journal.h>
@@ -312,4 +313,19 @@ CCoinsViewDB::ReadPendingHybridTransition(
 {
     return Consensus::Hybrid::ReadHybridTransition(
         *m_db, transition);
+}
+
+bool CCoinsViewDB::BeginStakeTransition(
+    const Consensus::Hybrid::HybridDBTransition& transition)
+{
+    return Consensus::Hybrid::BeginHybridUTXOTransition(
+        *m_db, transition);
+}
+
+bool CCoinsViewDB::StageStakeTransitionCompletion(
+    CDBBatch& batch,
+    const Consensus::Hybrid::HybridDBTransition& transition) const
+{
+    return Consensus::Hybrid::StageHybridUTXOCompletion(
+        *m_db, batch, transition);
 }

@@ -68,6 +68,19 @@ public:
 
     bool HasPendingHybridTransition() const;
 
+    // Experimental hybrid transition persistence.
+    // Requires authenticated block history and exclusive database access.
+    bool BeginStakeTransition(
+        const Consensus::Hybrid::HybridDBTransition& transition);
+
+    // Stage completion in the final shared UTXO database batch.
+    // Caller must authenticate history and hold exclusive access.
+    bool StageStakeTransitionCompletion(
+        CDBBatch& batch,
+        const Consensus::Hybrid::HybridDBTransition& transition) const;
+
+
+
     Consensus::Hybrid::HybridStorageReadResult
     ReadPendingHybridTransition(
         Consensus::Hybrid::HybridDBTransition& transition) const;

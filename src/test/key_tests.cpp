@@ -8429,3 +8429,108 @@ BOOST_AUTO_TEST_CASE(hybrid_authenticated_activation_success)
     BOOST_CHECK(ledger.Tip() == alternate.GetHash());
     BOOST_CHECK_EQUAL(ledger.Snapshot().height, 50000U);
 }
+
+BOOST_AUTO_TEST_CASE(hybrid_database_interface_security)
+{
+    using namespace Consensus::Hybrid;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-database-interface-test",
+         .cache_bytes = 1 << 23,
+         .memory_only = true}, {}};
+
+    HybridDBTransition invalid;
+
+    BOOST_CHECK(!db.HasPendingHybridTransition());
+    BOOST_CHECK(!db.BeginStakeTransition(invalid));
+    BOOST_CHECK(!db.HasPendingHybridTransition());
+    BOOST_CHECK(db.GetBestBlock().IsNull());
+    BOOST_CHECK(db.GetHeadBlocks().empty());
+
+    HeightStakeSnapshot snapshot;
+
+    BOOST_CHECK(db.ReadStakeSnapshot(snapshot) ==
+                HybridStorageReadResult::MISSING);
+
+    uint256 parent;
+    parent.SetHex("49999");
+
+    CCoinsViewCache cache(&db);
+    cache.SetBestBlock(parent);
+
+    BOOST_REQUIRE(cache.Flush());
+    BOOST_CHECK(db.GetBestBlock() == parent);
+
+    BOOST_CHECK(!db.BeginStakeTransition(invalid));
+    BOOST_CHECK(!db.HasPendingHybridTransition());
+    BOOST_CHECK(db.GetBestBlock() == parent);
+    BOOST_CHECK(db.GetHeadBlocks().empty());
+}
+
+BOOST_AUTO_TEST_CASE(hybrid_database_transition_start_security)
+{
+    using namespace Consensus::Hybrid;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-transition-start-test",
+         .cache_bytes = 1 << 23,
+         .memory_only = true}, {}};
+
+    uint256 parent;
+    uint256 block;
+
+    parent.SetHex("49999");
+    block.SetHex("50000");
+
+    CCoinsViewCache cache(&db);
+    cache.SetBestBlock(parent);
+
+    BOOST_REQUIRE(cache.Flush());
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, block, 50000, {}, undo));
+
+    HybridDBTransition transition;
+
+    transition.old_tip = parent;
+    transition.new_tip = block;
+    transition.next = ledger.Snapshot();
+    transition.added_undo.push_back(undo);
+
+    BOOST_REQUIRE(db.BeginStakeTransition(transition));
+
+    BOOST_CHECK(db.HasPendingHybridTransition());
+    BOOST_CHECK(db.GetBestBlock().IsNull());
+
+    const auto heads = db.GetHeadBlocks();
+
+    BOOST_REQUIRE_EQUAL(heads.size(), 2U);
+    BOOST_CHECK(heads[0] == block);
+    BOOST_CHECK(heads[1] == parent);
+
+    HybridDBTransition recovered;
+
+    BOOST_REQUIRE(
+        db.ReadPendingHybridTransition(recovered) ==
+        HybridStorageReadResult::FOUND);
+
+    BOOST_CHECK(recovered.old_tip == parent);
+    BOOST_CHECK(recovered.new_tip == block);
+
+    BOOST_CHECK(!db.BeginStakeTransition(transition));
+
+    HeightStakeSnapshot snapshot;
+
+    BOOST_CHECK(db.ReadStakeSnapshot(snapshot) ==
+                HybridStorageReadResult::MISSING);
+
+    HeightBlockUndo stored_undo;
+
+    BOOST_CHECK(db.ReadStakeUndo(block, stored_undo) ==
+                HybridStorageReadResult::MISSING);
+
+    BOOST_CHECK(db.HasPendingHybridTransition());
+}
