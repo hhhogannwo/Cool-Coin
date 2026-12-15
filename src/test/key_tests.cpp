@@ -8042,3 +8042,149 @@ BOOST_AUTO_TEST_CASE(hybrid_block_collateral_security)
     BOOST_CHECK(!CheckBlockStakeAuthorization(
         block, view, ledger, genesis, 50000, 50001));
 }
+
+BOOST_AUTO_TEST_CASE(hybrid_block_withdrawal_security)
+{
+    using namespace Consensus::Hybrid;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-block-withdrawal-test",
+         .cache_bytes = 1 << 20,
+         .memory_only = true}, {}};
+
+    CCoinsViewCache view(&db);
+    HeightStakeLedger ledger;
+
+    uint160 validator;
+    validator.begin()[0] = 0x61;
+
+    uint256 genesis;
+    genesis.SetHex("1234");
+
+    uint256 txid;
+    txid.SetHex("abcd");
+
+    const StakeOutpoint stake{txid, 2};
+
+    uint256 parent;
+    uint256 tip;
+    tip.SetHex("100");
+
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        parent, tip, 100,
+        {{StakeEventType::BOND,
+          validator.GetHex(),
+          stake, 1000 * COIN}}, undo));
+
+    auto advance = [&](uint32_t height,
+                       const std::vector<StakeEvent>& events) {
+        uint256 next;
+        next.begin()[0] = 0x42;
+        next.begin()[1] = height & 0xff;
+        next.begin()[2] = (height >> 8) & 0xff;
+
+        BOOST_REQUIRE(ledger.Apply(
+            tip, next, height, events, undo));
+
+        tip = next;
+    };
+
+    for (uint32_t h = 101; h <= 200; ++h)
+        advance(h, {});
+
+    advance(201,
+        {{StakeEventType::EXIT,
+          validator.GetHex(), stake}});
+
+    for (uint32_t h = 202; h <= 343; ++h)
+        advance(h, {});
+
+    StakeEnvelope intent;
+    intent.intent = StakeIntent::WITHDRAW;
+    intent.validator_id = validator;
+    intent.outpoint = stake;
+
+    CMutableTransaction tx;
+
+    tx.vin.emplace_back(
+        COutPoint{Txid::FromUint256(txid), stake.vout});
+
+    tx.vout.emplace_back(
+        0, EncodeStakeEnvelope(intent));
+
+    CBlock block;
+
+    auto verify = [&](uint32_t height) {
+        block.hashPrevBlock = tip;
+        view.SetBestBlock(tip);
+
+        return CheckBlockStakeAuthorization(
+            block, view, ledger, genesis,
+            height - 1, height);
+    };
+
+    // Reject premature withdrawal.
+    block.vtx = {MakeTransactionRef(tx)};
+    BOOST_CHECK(!verify(344));
+
+    advance(344, {});
+
+    // Accept mature withdrawal structure.
+    BOOST_CHECK(verify(345));
+
+    // Reject duplicate withdrawals.
+    block.vtx.push_back(MakeTransactionRef(tx));
+    BOOST_CHECK(!verify(345));
+
+    // Reject spending locked collateral without marker.
+    CMutableTransaction unauthorized(tx);
+    unauthorized.vout[0].scriptPubKey = CScript() << OP_TRUE;
+
+    block.vtx = {MakeTransactionRef(unauthorized)};
+    BOOST_CHECK(!verify(345));
+
+    // Reject incorrect collateral outpoint.
+    CMutableTransaction wrong(tx);
+    wrong.vin[0].prevout.n = 1;
+
+    block.vtx = {MakeTransactionRef(wrong)};
+    BOOST_CHECK(!verify(345));
+
+    // Reject duplicate collateral inputs.
+    CMutableTransaction duplicate(tx);
+    duplicate.vin.push_back(tx.vin[0]);
+
+    block.vtx = {MakeTransactionRef(duplicate)};
+    BOOST_CHECK(!verify(345));
+
+    // Reject another transaction spending the same collateral.
+    block.vtx = {
+        MakeTransactionRef(tx),
+        MakeTransactionRef(unauthorized)
+    };
+
+    BOOST_CHECK(!verify(345));
+
+    // Reject newly bonded collateral spent in the same block.
+    StakeEnvelope bond_intent = intent;
+    bond_intent.intent = StakeIntent::BOND;
+
+    CMutableTransaction registration(tx);
+    registration.vout[0].scriptPubKey =
+        EncodeStakeEnvelope(bond_intent);
+
+    block.vtx = {
+        MakeTransactionRef(tx),
+        MakeTransactionRef(registration)
+    };
+
+    BOOST_CHECK(!verify(345));
+
+    // Confirm valid withdrawal still passes.
+    block.vtx = {MakeTransactionRef(tx)};
+    BOOST_CHECK(verify(345));
+
+    BOOST_CHECK(ledger.IsLocked(stake));
+}

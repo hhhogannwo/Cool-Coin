@@ -9,7 +9,10 @@
 #include <consensus/hybrid_tx_intent.h>
 #include <primitives/block.h>
 
+#include <consensus/hybrid_withdraw_preflight.h>
+
 #include <limits>
+#include <set>
 
 namespace Consensus::Hybrid {
 
@@ -31,27 +34,62 @@ inline bool CheckBlockStakeAuthorization(
         block.vtx.empty())
         return false;
 
+    std::set<StakeOutpoint> new_bonds;
+    std::set<StakeOutpoint> withdrawals;
+
+    // Collect new collateral before checking any spends.
     for (const auto& tx : block.vtx) {
         if (!tx)
             return false;
-
-        // Ordinary transactions must not bypass staking locks.
-        if (!tx->IsCoinBase()) {
-            for (const auto& input : tx->vin) {
-                StakeOutpoint stake{};
-                stake.txid = input.prevout.hash.ToUint256();
-                stake.vout = input.prevout.n;
-
-                if (ledger.IsLocked(stake))
-                    return false;
-            }
-        }
 
         StakeEnvelope intent;
         const auto result = ScanStakeIntent(*tx, intent);
 
         if (result == StakeIntentScanResult::INVALID)
             return false;
+
+        if (result == StakeIntentScanResult::ONE &&
+            intent.intent == StakeIntent::BOND) {
+            if (!new_bonds.insert(intent.outpoint).second)
+                return false;
+        }
+    }
+
+    for (const auto& tx : block.vtx) {
+        if (!tx)
+            return false;
+
+        StakeEnvelope intent;
+        const auto result = ScanStakeIntent(*tx, intent);
+
+        if (result == StakeIntentScanResult::INVALID)
+            return false;
+
+        const bool withdrawal =
+            result == StakeIntentScanResult::ONE &&
+            intent.intent == StakeIntent::WITHDRAW;
+
+        if (withdrawal) {
+            if (!PreflightWithdrawalStructure(
+                    *tx, ledger, candidate_height) ||
+                !withdrawals.insert(intent.outpoint).second)
+                return false;
+        }
+
+        if (!tx->IsCoinBase()) {
+            for (const auto& input : tx->vin) {
+                const StakeOutpoint stake{
+                    input.prevout.hash.ToUint256(),
+                    input.prevout.n};
+
+                if (new_bonds.count(stake))
+                    return false;
+
+                if (ledger.IsLocked(stake) &&
+                    (!withdrawal || !(stake == intent.outpoint)))
+                    return false;
+            }
+        }
 
         if (result == StakeIntentScanResult::NONE)
             continue;
@@ -74,8 +112,12 @@ inline bool CheckBlockStakeAuthorization(
                 return false;
             break;
 
+        case StakeIntent::WITHDRAW:
+            // Structure checked above. Ordinary input and
+            // signature validation remains mandatory.
+            break;
+
         default:
-            // Withdrawal integration is not yet complete.
             return false;
         }
     }
