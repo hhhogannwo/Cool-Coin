@@ -1,3 +1,4 @@
+#include <consensus/hybrid_block_db_transition.h>
 #include <consensus/hybrid_block_auth.h>
 #include <consensus/hybrid_authenticated_transition.h>
 #include <consensus/hybrid_recovery_content.h>
@@ -8636,4 +8637,92 @@ BOOST_AUTO_TEST_CASE(hybrid_database_atomic_write_security)
     // Repeated completion must fail.
     BOOST_CHECK(!db.BatchWriteHybrid(coins, transition));
     BOOST_CHECK(db.GetBestBlock() == block);
+}
+
+BOOST_AUTO_TEST_CASE(hybrid_block_db_transition_security)
+{
+    using namespace Consensus::Hybrid;
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-block-db-transition-test",
+         .cache_bytes = 1 << 20,
+         .memory_only = true}, {}};
+
+    CCoinsViewCache view(&db);
+
+    uint256 parent;
+    uint256 genesis;
+    uint256 wrong;
+
+    parent.SetHex("49999");
+    genesis.SetHex("1234");
+    wrong.SetHex("9999");
+
+    view.SetBestBlock(parent);
+
+    CBlock block;
+    block.hashPrevBlock = parent;
+
+    CMutableTransaction tx;
+    tx.vin.resize(1);
+    tx.vout.resize(1);
+    tx.vout[0].nValue = 0;
+
+    block.vtx.push_back(MakeTransactionRef(tx));
+
+    HeightStakeSnapshot previous;
+    HybridDBTransition transition;
+
+    BOOST_REQUIRE(BuildAuthenticatedBlockDBTransition(
+        params, block, view, genesis,
+        49999, 50000, previous, transition));
+
+    BOOST_CHECK(transition.old_tip == parent);
+    BOOST_CHECK(transition.new_tip == block.GetHash());
+    BOOST_CHECK(!transition.previous.initialized);
+    BOOST_CHECK(transition.next.initialized);
+    BOOST_CHECK_EQUAL(transition.next.height, 50000);
+    BOOST_CHECK(transition.next.tip == block.GetHash());
+
+    BOOST_REQUIRE_EQUAL(transition.added_undo.size(), 1);
+    BOOST_CHECK(transition.added_undo[0].block ==
+                block.GetHash());
+
+    BOOST_CHECK(transition.removed_undo.empty());
+
+    const auto saved_tip = transition.new_tip;
+
+    BOOST_CHECK(!BuildAuthenticatedBlockDBTransition(
+        params, block, view, uint256{},
+        49999, 50000, previous, transition));
+
+    BOOST_CHECK(!BuildAuthenticatedBlockDBTransition(
+        params, block, view, genesis,
+        49999, 50001, previous, transition));
+
+    BOOST_CHECK(!BuildAuthenticatedBlockDBTransition(
+        params, block, view, genesis,
+        49998, 49999, previous, transition));
+
+    block.hashPrevBlock = wrong;
+
+    BOOST_CHECK(!BuildAuthenticatedBlockDBTransition(
+        params, block, view, genesis,
+        49999, 50000, previous, transition));
+
+    BOOST_CHECK(transition.new_tip == saved_tip);
+
+    block.hashPrevBlock = parent;
+    block.vtx.clear();
+
+    BOOST_CHECK(!BuildAuthenticatedBlockDBTransition(
+        params, block, view, genesis,
+        49999, 50000, previous, transition));
+
+    BOOST_CHECK(transition.new_tip == saved_tip);
+    BOOST_CHECK(view.GetBestBlock() == parent);
+    BOOST_CHECK(!previous.initialized);
 }
