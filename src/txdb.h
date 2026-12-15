@@ -101,6 +101,12 @@ public:
         const uint256& block,
         Consensus::Hybrid::HeightBlockUndo& undo) const;
 
+    // Experimental atomic hybrid chainstate write.
+    // Requires authenticated history and exclusive access.
+    bool BatchWriteHybrid(
+        CCoinsMap& mapCoins,
+        const Consensus::Hybrid::HybridDBTransition& transition);
+
     bool BatchWrite(CCoinsMap &mapCoins, const uint256 &hashBlock, bool erase = true) override;
     std::unique_ptr<CCoinsViewCursor> Cursor() const override;
 

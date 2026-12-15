@@ -329,3 +329,39 @@ bool CCoinsViewDB::StageStakeTransitionCompletion(
     return Consensus::Hybrid::StageHybridUTXOCompletion(
         *m_db, batch, transition);
 }
+
+bool CCoinsViewDB::BatchWriteHybrid(
+    CCoinsMap& mapCoins,
+    const Consensus::Hybrid::HybridDBTransition& transition)
+{
+    CDBBatch batch(*m_db);
+
+    // Verify the pending journal and stage staking completion.
+    if (!StageStakeTransitionCompletion(batch, transition))
+        return false;
+
+    // Include all dirty UTXO changes in the same atomic batch.
+    for (const auto& item : mapCoins) {
+        if (!(item.second.flags & CCoinsCacheEntry::DIRTY))
+            continue;
+
+        CoinEntry entry(&item.first);
+
+        if (item.second.coin.IsSpent())
+            batch.Erase(entry);
+        else
+            batch.Write(entry, item.second.coin);
+    }
+
+    // Bound the experimental single-batch implementation.
+    if (batch.SizeEstimate() > m_options.batch_write_bytes)
+        return false;
+
+    // Commit synchronously before clearing cached changes.
+    if (!m_db->WriteBatch(batch, true))
+        return false;
+
+    mapCoins.clear();
+
+    return true;
+}

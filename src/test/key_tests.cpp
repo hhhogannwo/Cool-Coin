@@ -8534,3 +8534,106 @@ BOOST_AUTO_TEST_CASE(hybrid_database_transition_start_security)
 
     BOOST_CHECK(db.HasPendingHybridTransition());
 }
+
+BOOST_AUTO_TEST_CASE(hybrid_database_atomic_write_security)
+{
+    using namespace Consensus::Hybrid;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-atomic-write-test",
+         .cache_bytes = 1 << 23,
+         .memory_only = true}, {}};
+
+    uint256 parent;
+    uint256 block;
+    uint256 funding;
+
+    parent.SetHex("49999");
+    block.SetHex("50000");
+    funding.SetHex("abcd1234");
+
+    CCoinsViewCache cache(&db);
+    cache.SetBestBlock(parent);
+
+    BOOST_REQUIRE(cache.Flush());
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, block, 50000, {}, undo));
+
+    HybridDBTransition transition;
+    transition.old_tip = parent;
+    transition.new_tip = block;
+    transition.next = ledger.Snapshot();
+    transition.added_undo.push_back(undo);
+
+    PoolResource<128, 8> pool;
+    CCoinsMap coins{
+        0,
+        CCoinsMap::hasher{},
+        CCoinsMap::key_equal{},
+        CCoinsMap::allocator_type{&pool}};
+
+    const COutPoint outpoint{
+        Txid::FromUint256(funding), 0};
+
+    CCoinsCacheEntry entry;
+
+    entry.coin = Coin(
+        CTxOut(1000 * COIN, CScript() << OP_TRUE),
+        50000, false);
+
+    entry.flags = CCoinsCacheEntry::DIRTY;
+
+    coins.emplace(outpoint, std::move(entry));
+
+    // Completion without a journal must fail.
+    BOOST_CHECK(!db.BatchWriteHybrid(coins, transition));
+    BOOST_CHECK_EQUAL(coins.size(), 1U);
+    BOOST_CHECK(!db.HaveCoin(outpoint));
+
+    BOOST_REQUIRE(db.BeginStakeTransition(transition));
+
+    // Incorrect transition must preserve pending state.
+    auto invalid = transition;
+    invalid.new_tip.SetHex("50001");
+
+    BOOST_CHECK(!db.BatchWriteHybrid(coins, invalid));
+    BOOST_CHECK_EQUAL(coins.size(), 1U);
+    BOOST_CHECK(db.HasPendingHybridTransition());
+    BOOST_CHECK(!db.HaveCoin(outpoint));
+
+    // Complete the authenticated test transition.
+    BOOST_REQUIRE(db.BatchWriteHybrid(coins, transition));
+
+    BOOST_CHECK(coins.empty());
+    BOOST_CHECK(!db.HasPendingHybridTransition());
+    BOOST_CHECK(db.GetHeadBlocks().empty());
+    BOOST_CHECK(db.GetBestBlock() == block);
+
+    Coin stored_coin;
+
+    BOOST_REQUIRE(db.GetCoin(outpoint, stored_coin));
+    BOOST_CHECK_EQUAL(stored_coin.out.nValue, 1000 * COIN);
+
+    HeightStakeSnapshot snapshot;
+
+    BOOST_REQUIRE(db.ReadStakeSnapshot(snapshot) ==
+                  HybridStorageReadResult::FOUND);
+
+    BOOST_CHECK(snapshot.tip == block);
+    BOOST_CHECK_EQUAL(snapshot.height, 50000U);
+
+    HeightBlockUndo stored_undo;
+
+    BOOST_REQUIRE(db.ReadStakeUndo(block, stored_undo) ==
+                  HybridStorageReadResult::FOUND);
+
+    BOOST_CHECK(stored_undo.block == block);
+
+    // Repeated completion must fail.
+    BOOST_CHECK(!db.BatchWriteHybrid(coins, transition));
+    BOOST_CHECK(db.GetBestBlock() == block);
+}
