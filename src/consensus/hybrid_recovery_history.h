@@ -10,6 +10,7 @@
 #include <vector>
 #include <utility>
 #include <consensus/hybrid_db_transition.h>
+#include <consensus/hybrid_db_consistency.h>
 
 namespace Consensus::Hybrid {
 
@@ -112,6 +113,101 @@ inline bool BuildHybridRecoveryPath(
         candidate.connect.end());
 
     output = std::move(candidate);
+
+    return true;
+}
+
+
+// Verify that journal undo records correspond to the
+// independently validated blockchain recovery path.
+// This does not authenticate historical staking events.
+inline bool CheckHybridRecoveryUndoPath(
+    const Consensus::Params& params,
+    const HybridDBTransition& transition,
+    const CBlockIndex* old_index,
+    const CBlockIndex* new_index)
+{
+    AssertLockHeld(cs_main);
+
+    if (!old_index || !new_index ||
+        !old_index->phashBlock ||
+        !new_index->phashBlock)
+        return false;
+
+    if (!CheckHybridRecoveryHistory(
+            transition, old_index, new_index))
+        return false;
+
+    if (!CheckHybridDBConsistency(
+            params,
+            transition.previous,
+            transition.old_tip,
+            old_index->nHeight) ||
+        !CheckHybridDBConsistency(
+            params,
+            transition.next,
+            transition.new_tip,
+            new_index->nHeight))
+        return false;
+
+    HybridRecoveryPath path;
+
+    if (!BuildHybridRecoveryPath(
+            old_index, new_index, path))
+        return false;
+
+    std::vector<uint256> expected_removed;
+    std::vector<const CBlockIndex*> expected_added;
+    std::set<uint256> visited;
+
+    for (const auto* index : path.disconnect) {
+        if (!index->phashBlock ||
+            index->GetBlockHash().IsNull() ||
+            !visited.insert(index->GetBlockHash()).second)
+            return false;
+
+        if (params.IsHybridActive(index->nHeight))
+            expected_removed.push_back(
+                index->GetBlockHash());
+    }
+
+    for (const auto* index : path.connect) {
+        if (!index->phashBlock ||
+            index->GetBlockHash().IsNull() ||
+            !visited.insert(index->GetBlockHash()).second)
+            return false;
+
+        if (params.IsHybridActive(index->nHeight))
+            expected_added.push_back(index);
+    }
+
+    if (transition.removed_undo != expected_removed ||
+        transition.added_undo.size() != expected_added.size())
+        return false;
+
+    for (size_t i = 0; i < expected_added.size(); ++i) {
+        const auto* index = expected_added[i];
+        const auto& undo = transition.added_undo[i];
+
+        if (undo.block != index->GetBlockHash() ||
+            !index->pprev ||
+            !index->pprev->phashBlock)
+            return false;
+
+        HeightStakeSnapshot previous;
+        previous.tip = undo.previous_tip;
+        previous.height = undo.previous_height;
+        previous.initialized = undo.previous_initialized;
+        previous.bonds = undo.previous_bonds;
+        previous.claims = undo.previous_claims;
+
+        if (!CheckHybridDBConsistency(
+                params,
+                previous,
+                index->pprev->GetBlockHash(),
+                index->pprev->nHeight))
+            return false;
+    }
 
     return true;
 }

@@ -6771,3 +6771,168 @@ BOOST_AUTO_TEST_CASE(hybrid_recovery_ancestry_security)
     BOOST_CHECK(path.disconnect.empty());
     BOOST_CHECK(path.connect.empty());
 }
+
+BOOST_AUTO_TEST_CASE(hybrid_recovery_undo_path_security)
+{
+    using namespace Consensus::Hybrid;
+
+    LOCK(cs_main);
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+
+    uint256 h0, h1, h2, h3;
+    h0.SetHex("49999");
+    h1.SetHex("50000");
+    h2.SetHex("50001");
+    h3.SetHex("60000");
+
+    CBlockIndex ancestor;
+    CBlockIndex first;
+    CBlockIndex second;
+    CBlockIndex alternate;
+
+    ancestor.phashBlock = &h0;
+    ancestor.nHeight = 49999;
+    ancestor.nStatus = BLOCK_VALID_SCRIPTS;
+
+    first.phashBlock = &h1;
+    first.nHeight = 50000;
+    first.nStatus = BLOCK_VALID_SCRIPTS;
+    first.pprev = &ancestor;
+
+    second.phashBlock = &h2;
+    second.nHeight = 50001;
+    second.nStatus = BLOCK_VALID_SCRIPTS;
+    second.pprev = &first;
+
+    alternate.phashBlock = &h3;
+    alternate.nHeight = 50000;
+    alternate.nStatus = BLOCK_VALID_SCRIPTS;
+    alternate.pprev = &ancestor;
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo1, undo2;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, h1, 50000, {}, undo1));
+
+    const auto first_snapshot = ledger.Snapshot();
+
+    BOOST_REQUIRE(ledger.Apply(
+        h1, h2, 50001, {}, undo2));
+
+    HybridDBTransition forward;
+    forward.old_tip = h0;
+    forward.new_tip = h2;
+    forward.next = ledger.Snapshot();
+    forward.added_undo = {undo1, undo2};
+
+    BOOST_REQUIRE(CheckHybridRecoveryUndoPath(
+        params, forward, &ancestor, &second));
+
+    // Reject missing undo.
+    auto invalid = forward;
+    invalid.added_undo.pop_back();
+
+    BOOST_CHECK(!CheckHybridRecoveryUndoPath(
+        params, invalid, &ancestor, &second));
+
+    // Reject incorrect undo order.
+    invalid = forward;
+    std::swap(invalid.added_undo[0],
+              invalid.added_undo[1]);
+
+    BOOST_CHECK(!CheckHybridRecoveryUndoPath(
+        params, invalid, &ancestor, &second));
+
+    // Reject incorrect parent hash.
+    invalid = forward;
+    invalid.added_undo[1].previous_tip = h3;
+
+    BOOST_CHECK(!CheckHybridRecoveryUndoPath(
+        params, invalid, &ancestor, &second));
+
+    // Reject incorrect parent height.
+    invalid = forward;
+    invalid.added_undo[1].previous_height++;
+
+    BOOST_CHECK(!CheckHybridRecoveryUndoPath(
+        params, invalid, &ancestor, &second));
+
+    // Reject invalid activation undo.
+    invalid = forward;
+    invalid.added_undo[0].previous_initialized = true;
+
+    BOOST_CHECK(!CheckHybridRecoveryUndoPath(
+        params, invalid, &ancestor, &second));
+
+    // Reject unexpected removal.
+    invalid = forward;
+    invalid.removed_undo.push_back(h3);
+
+    BOOST_CHECK(!CheckHybridRecoveryUndoPath(
+        params, invalid, &ancestor, &second));
+
+    // Verify rollback across activation.
+    HybridDBTransition backward;
+    backward.old_tip = h2;
+    backward.new_tip = h0;
+    backward.previous = ledger.Snapshot();
+    backward.removed_undo = {h2, h1};
+
+    BOOST_REQUIRE(CheckHybridRecoveryUndoPath(
+        params, backward, &second, &ancestor));
+
+    invalid = backward;
+    std::swap(invalid.removed_undo[0],
+              invalid.removed_undo[1]);
+
+    BOOST_CHECK(!CheckHybridRecoveryUndoPath(
+        params, invalid, &second, &ancestor));
+
+    // Verify competing blockchain branch.
+    HeightStakeLedger alternate_ledger;
+    HeightBlockUndo alternate_undo;
+
+    BOOST_REQUIRE(alternate_ledger.Apply(
+        uint256{}, h3, 50000, {}, alternate_undo));
+
+    HybridDBTransition reorg;
+    reorg.old_tip = h2;
+    reorg.new_tip = h3;
+    reorg.previous = ledger.Snapshot();
+    reorg.next = alternate_ledger.Snapshot();
+    reorg.removed_undo = {h2, h1};
+    reorg.added_undo = {alternate_undo};
+
+    BOOST_REQUIRE(CheckHybridRecoveryUndoPath(
+        params, reorg, &second, &alternate));
+
+    // Reject missing endpoint hash.
+    alternate.phashBlock = nullptr;
+
+    BOOST_CHECK(!CheckHybridRecoveryUndoPath(
+        params, reorg, &second, &alternate));
+
+    alternate.phashBlock = &h3;
+
+    // Reject insufficiently validated history.
+    first.nStatus = BLOCK_VALID_TRANSACTIONS;
+
+    BOOST_CHECK(!CheckHybridRecoveryUndoPath(
+        params, reorg, &second, &alternate));
+
+    first.nStatus = BLOCK_VALID_SCRIPTS;
+
+    // Verify recovery within the active hybrid era.
+    HybridDBTransition active;
+    active.old_tip = h1;
+    active.new_tip = h2;
+    active.previous = first_snapshot;
+    active.next = ledger.Snapshot();
+    active.added_undo = {undo2};
+
+    BOOST_CHECK(CheckHybridRecoveryUndoPath(
+        params, active, &first, &second));
+}
