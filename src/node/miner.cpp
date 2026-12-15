@@ -213,6 +213,14 @@ bool BlockAssembler::TestPackage(uint64_t packageSize, int64_t packageSigOpsCost
 bool BlockAssembler::TestPackageTransactions(const CTxMemPool::setEntries& package) const
 {
     for (CTxMemPool::txiter it : package) {
+        // Before Cool Chain SegWit activation, never put witness-bearing
+        // transactions into a block template. They may remain in the
+        // mempool until activation.
+        if (nHeight < chainparams.GetConsensus().SegwitHeight &&
+            it->GetTx().HasWitness()) {
+            return false;
+        }
+
         if (!IsFinalTx(it->GetTx(), nHeight, m_lock_time_cutoff)) {
             return false;
         }
