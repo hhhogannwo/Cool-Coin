@@ -16,6 +16,7 @@
 #include <clientversion.h>
 #include <consensus/amount.h>
 #include <consensus/consensus.h>
+#include <consensus/hybrid_recovery_history.h>
 #include <consensus/merkle.h>
 #include <consensus/tx_check.h>
 #include <consensus/tx_verify.h>
@@ -4603,6 +4604,26 @@ bool Chainstate::ReplayBlocks()
         if (!Consensus::Hybrid::CheckHybridJournalRecovery(
                 transition, recovery_best, recovery_heads)) {
             return error("ReplayBlocks(): hybrid journal marker mismatch");
+        }
+
+        // Require independently validated blockchain history.
+        const auto old_entry =
+            m_blockman.m_block_index.find(transition.old_tip);
+
+        const auto new_entry =
+            m_blockman.m_block_index.find(transition.new_tip);
+
+        if (old_entry == m_blockman.m_block_index.end() ||
+            new_entry == m_blockman.m_block_index.end()) {
+            return error("ReplayBlocks(): unknown hybrid recovery block");
+        }
+
+        if (!Consensus::Hybrid::CheckHybridRecoveryUndoPath(
+                m_chainman.GetParams().GetConsensus(),
+                transition,
+                &old_entry->second,
+                &new_entry->second)) {
+            return error("ReplayBlocks(): invalid hybrid recovery history");
         }
 
         // Automatic recovery remains disabled until historical
