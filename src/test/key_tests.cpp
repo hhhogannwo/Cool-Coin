@@ -1,4 +1,5 @@
 #include <consensus/hybrid_block_auth.h>
+#include <consensus/hybrid_authenticated_transition.h>
 #include <consensus/hybrid_recovery_content.h>
 #include <consensus/hybrid_recovery_history.h>
 #include <consensus/hybrid_utxo_journal.h>
@@ -8278,4 +8279,153 @@ BOOST_AUTO_TEST_CASE(hybrid_event_extraction_security)
 
     BOOST_CHECK_EQUAL(
         events.front().committed, 1000 * COIN);
+}
+
+BOOST_AUTO_TEST_CASE(hybrid_authenticated_transition_security)
+{
+    using namespace Consensus::Hybrid;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-authenticated-transition-test",
+         .cache_bytes = 1 << 23,
+         .memory_only = true}, {}};
+
+    CCoinsViewCache view(&db);
+
+    uint256 parent;
+    parent.SetHex("49999");
+
+    uint256 genesis;
+    genesis.SetHex("1234");
+
+    view.SetBestBlock(parent);
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    CBlock block;
+    block.hashPrevBlock = parent;
+
+    Consensus::Params params{};
+
+    // An empty block must never produce a staking transition.
+    BOOST_CHECK(!ApplyAuthenticatedHybridBlock(
+        params, block, view, genesis,
+        49999, 50000, ledger, undo));
+
+    BOOST_CHECK(!ledger.Snapshot().initialized);
+    BOOST_CHECK(undo.block.IsNull());
+
+    CMutableTransaction tx;
+    tx.vin.resize(1);
+    tx.vout.resize(1);
+    tx.vout[0].nValue = 0;
+
+    block.vtx.push_back(MakeTransactionRef(tx));
+
+    // Reject invalid height boundaries.
+    BOOST_CHECK(!ApplyAuthenticatedHybridBlock(
+        params, block, view, genesis,
+        -1, 0, ledger, undo));
+
+    BOOST_CHECK(!ApplyAuthenticatedHybridBlock(
+        params, block, view, genesis,
+        49999, 50001, ledger, undo));
+
+    BOOST_CHECK(!ApplyAuthenticatedHybridBlock(
+        params, block, view, genesis,
+        49999, 49999, ledger, undo));
+
+    // Reject a mismatched parent.
+    block.hashPrevBlock.SetHex("9999");
+
+    BOOST_CHECK(!ApplyAuthenticatedHybridBlock(
+        params, block, view, genesis,
+        49999, 50000, ledger, undo));
+
+    BOOST_CHECK(!ledger.Snapshot().initialized);
+    BOOST_CHECK(ledger.Snapshot().bonds.empty());
+    BOOST_CHECK(ledger.Snapshot().claims.empty());
+    BOOST_CHECK(undo.block.IsNull());
+}
+
+BOOST_AUTO_TEST_CASE(hybrid_authenticated_activation_success)
+{
+    using namespace Consensus::Hybrid;
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-activation-success-test",
+         .cache_bytes = 1 << 23,
+         .memory_only = true}, {}};
+
+    CCoinsViewCache view(&db);
+
+    uint256 parent, genesis;
+    parent.SetHex("49999");
+    genesis.SetHex("1234");
+
+    view.SetBestBlock(parent);
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo first_undo, second_undo, rejected;
+
+    CMutableTransaction tx;
+    tx.vin.resize(1);
+    tx.vout.resize(1);
+    tx.vout[0].nValue = 0;
+
+    CBlock first;
+    first.hashPrevBlock = parent;
+    first.nNonce = 1;
+    first.vtx.push_back(MakeTransactionRef(tx));
+
+    BOOST_REQUIRE(ApplyAuthenticatedHybridBlock(
+        params, first, view, genesis,
+        49999, 50000, ledger, first_undo));
+
+    BOOST_CHECK(ledger.Snapshot().initialized);
+    BOOST_CHECK_EQUAL(ledger.Snapshot().height, 50000U);
+    BOOST_CHECK(ledger.Tip() == first.GetHash());
+    BOOST_CHECK(first_undo.block == first.GetHash());
+
+    BOOST_CHECK(!ApplyAuthenticatedHybridBlock(
+        params, first, view, genesis,
+        49999, 50000, ledger, rejected));
+
+    BOOST_CHECK(ledger.Tip() == first.GetHash());
+
+    view.SetBestBlock(first.GetHash());
+
+    CBlock second = first;
+    second.hashPrevBlock = first.GetHash();
+    second.nNonce = 2;
+
+    BOOST_REQUIRE(ApplyAuthenticatedHybridBlock(
+        params, second, view, genesis,
+        50000, 50001, ledger, second_undo));
+
+    BOOST_CHECK_EQUAL(ledger.Snapshot().height, 50001U);
+    BOOST_CHECK(ledger.Tip() == second.GetHash());
+
+    BOOST_REQUIRE(ledger.Disconnect(second_undo));
+    BOOST_CHECK(ledger.Tip() == first.GetHash());
+
+    BOOST_REQUIRE(ledger.Disconnect(first_undo));
+    BOOST_CHECK(!ledger.Snapshot().initialized);
+    BOOST_CHECK(ledger.Tip().IsNull());
+
+    view.SetBestBlock(parent);
+
+    CBlock alternate = first;
+    alternate.nNonce = 3;
+
+    BOOST_REQUIRE(ApplyAuthenticatedHybridBlock(
+        params, alternate, view, genesis,
+        49999, 50000, ledger, first_undo));
+
+    BOOST_CHECK(ledger.Tip() == alternate.GetHash());
+    BOOST_CHECK_EQUAL(ledger.Snapshot().height, 50000U);
 }
