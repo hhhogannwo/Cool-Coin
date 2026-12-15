@@ -225,6 +225,11 @@ public:
 
 
 /** CCoinsView that adds a memory cache for transactions to another CCoinsView */
+
+namespace Consensus::Hybrid {
+struct HybridDBTransition;
+}
+
 class CCoinsViewCache : public CCoinsViewBacked
 {
 private:
@@ -308,6 +313,11 @@ public:
      * If false is returned, the state of this cache (and its backing view) will be undefined.
      */
     bool Flush();
+
+    // Experimental atomic hybrid database flush.
+    bool FlushHybrid(
+        const Consensus::Hybrid::HybridDBTransition& transition);
+
 
     /**
      * Push the modifications applied to this cache to its base while retaining

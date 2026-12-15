@@ -1,3 +1,4 @@
+#include <txdb.h>
 // Copyright (c) 2012-2022 The CoolCoin developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -247,6 +248,28 @@ bool CCoinsViewCache::BatchWrite(CCoinsMap &mapCoins, const uint256 &hashBlockIn
         }
     }
     hashBlock = hashBlockIn;
+    return true;
+}
+
+bool CCoinsViewCache::FlushHybrid(
+    const Consensus::Hybrid::HybridDBTransition& transition)
+{
+    // Only a direct database-backed cache is supported.
+    auto* db = dynamic_cast<CCoinsViewDB*>(base);
+
+    if (!db || hashBlock != transition.new_tip)
+        return false;
+
+    // Preserve cached changes if the atomic write fails.
+    if (!db->BatchWriteHybrid(cacheCoins, transition))
+        return false;
+
+    if (!cacheCoins.empty())
+        throw std::logic_error("Hybrid cache was not cleared");
+
+    ReallocateCache();
+    cachedCoinsUsage = 0;
+
     return true;
 }
 

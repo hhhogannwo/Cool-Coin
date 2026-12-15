@@ -8726,3 +8726,98 @@ BOOST_AUTO_TEST_CASE(hybrid_block_db_transition_security)
     BOOST_CHECK(view.GetBestBlock() == parent);
     BOOST_CHECK(!previous.initialized);
 }
+
+BOOST_AUTO_TEST_CASE(hybrid_cache_flush_security)
+{
+    using namespace Consensus::Hybrid;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-cache-security-test",
+         .cache_bytes = 1 << 23,
+         .memory_only = true}, {}};
+
+    uint256 parent;
+    uint256 block;
+    uint256 funding;
+
+    parent.SetHex("49999");
+    block.SetHex("50000");
+    funding.SetHex("abcd541");
+
+    CCoinsViewCache cache(&db);
+
+    cache.SetBestBlock(parent);
+    BOOST_REQUIRE(cache.Flush());
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, block, 50000, {}, undo));
+
+    HybridDBTransition transition;
+
+    transition.old_tip = parent;
+    transition.new_tip = block;
+    transition.next = ledger.Snapshot();
+    transition.added_undo.push_back(undo);
+
+    const COutPoint outpoint{
+        Txid::FromUint256(funding), 0};
+
+    cache.AddCoin(
+        outpoint,
+        Coin(CTxOut(1000 * COIN,
+                    CScript() << OP_TRUE),
+             50000, false),
+        false);
+
+    cache.SetBestBlock(block);
+
+    // Reject writes without an authorized journal.
+    BOOST_CHECK(!cache.FlushHybrid(transition));
+    BOOST_CHECK(cache.HaveCoin(outpoint));
+    BOOST_CHECK(!db.HaveCoin(outpoint));
+    BOOST_CHECK(db.GetBestBlock() == parent);
+
+    BOOST_REQUIRE(db.BeginStakeTransition(transition));
+
+    // Reject mismatched transition.
+    auto invalid = transition;
+    invalid.new_tip.SetHex("50001");
+
+    BOOST_CHECK(!cache.FlushHybrid(invalid));
+    BOOST_CHECK(cache.HaveCoin(outpoint));
+    BOOST_CHECK(db.HasPendingHybridTransition());
+
+    // Reject unsupported nested cache.
+    CCoinsViewCache nested(&cache);
+    nested.SetBestBlock(block);
+
+    BOOST_CHECK(!nested.FlushHybrid(transition));
+    BOOST_CHECK(db.HasPendingHybridTransition());
+
+    // Complete the authorized atomic write.
+    BOOST_REQUIRE(cache.FlushHybrid(transition));
+
+    BOOST_CHECK(!db.HasPendingHybridTransition());
+    BOOST_CHECK(db.GetHeadBlocks().empty());
+    BOOST_CHECK(db.GetBestBlock() == block);
+
+    Coin stored;
+    BOOST_REQUIRE(db.GetCoin(outpoint, stored));
+    BOOST_CHECK_EQUAL(stored.out.nValue, 1000 * COIN);
+
+    HeightStakeSnapshot snapshot;
+
+    BOOST_REQUIRE(
+        db.ReadStakeSnapshot(snapshot) ==
+        HybridStorageReadResult::FOUND);
+
+    BOOST_CHECK(snapshot.tip == block);
+    BOOST_CHECK_EQUAL(snapshot.height, 50000U);
+
+    // Reject repeated completion.
+    BOOST_CHECK(!cache.FlushHybrid(transition));
+    BOOST_CHECK(db.GetBestBlock() == block);
+}
