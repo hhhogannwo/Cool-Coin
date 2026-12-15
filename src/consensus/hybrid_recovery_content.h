@@ -10,6 +10,7 @@
 #include <streams.h>
 
 #include <algorithm>
+#include <limits>
 
 namespace Consensus::Hybrid {
 
@@ -78,6 +79,63 @@ inline bool CheckHybridRecoveryContent(
         return false;
 
     return true;
+}
+
+
+struct HybridRecoveryContentBlock {
+    uint256 parent;
+    uint256 block;
+    int height{0};
+    std::vector<StakeEvent> events;
+    HeightBlockUndo undo;
+    HeightStakeSnapshot next;
+};
+
+// Requires independently authenticated block history,
+// initial snapshot and validated historical stake events.
+inline bool CheckHybridMultiBlockRecovery(
+    const Consensus::Params& params,
+    const HeightStakeSnapshot& initial,
+    const uint256& initial_tip,
+    int initial_height,
+    const std::vector<HybridRecoveryContentBlock>& blocks,
+    const HeightStakeSnapshot& expected_final)
+{
+    if (!CheckHybridDBConsistency(
+            params, initial, initial_tip, initial_height))
+        return false;
+
+    HeightStakeSnapshot current = initial;
+    uint256 tip = initial_tip;
+    int height = initial_height;
+
+    for (const auto& entry : blocks) {
+        if (height == std::numeric_limits<int>::max())
+            return false;
+
+        if (entry.parent != tip ||
+            entry.height != height + 1)
+            return false;
+
+        if (!CheckHybridRecoveryContent(
+                params,
+                current,
+                tip,
+                height,
+                entry.block,
+                entry.height,
+                entry.events,
+                entry.undo,
+                entry.next))
+            return false;
+
+        current = entry.next;
+        tip = entry.block;
+        height = entry.height;
+    }
+
+    return EqualHybridRecoveryContent(
+        current, expected_final);
 }
 
 } // namespace Consensus::Hybrid

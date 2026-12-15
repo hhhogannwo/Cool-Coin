@@ -7071,3 +7071,154 @@ BOOST_AUTO_TEST_CASE(hybrid_recovery_content_security)
         next_block, 50001, {},
         bad_undo, next_snapshot));
 }
+
+BOOST_AUTO_TEST_CASE(hybrid_multi_block_recovery_security)
+{
+    using namespace Consensus::Hybrid;
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+
+    uint256 parent;
+    uint256 first;
+    uint256 second;
+    uint256 third;
+    uint256 wrong;
+
+    parent.SetHex("4999");
+    first.SetHex("5000");
+    second.SetHex("5001");
+    third.SetHex("5002");
+    wrong.SetHex("9999");
+
+    HeightStakeLedger ledger;
+    const auto initial = ledger.Snapshot();
+
+    StakeEvent event{};
+    event.type = StakeEventType::BOND;
+    event.validator = "multi-recovery-validator";
+    event.outpoint.txid.SetHex("abcd");
+    event.outpoint.vout = 1;
+    event.committed = 1000 * COIN;
+
+    std::vector<HybridRecoveryContentBlock> blocks;
+
+    const auto append_block = [&](
+        const uint256& previous,
+        const uint256& block,
+        int height,
+        const std::vector<StakeEvent>& events)
+    {
+        HybridRecoveryContentBlock entry;
+
+        entry.parent = previous;
+        entry.block = block;
+        entry.height = height;
+        entry.events = events;
+
+        BOOST_REQUIRE(ApplyHybridTransition(
+            params, ledger,
+            previous, height - 1,
+            previous, block, height,
+            events, entry.undo));
+
+        entry.next = ledger.Snapshot();
+
+        blocks.push_back(entry);
+    };
+
+    append_block(parent, first, 50000, {event});
+    append_block(first, second, 50001, {});
+    append_block(second, third, 50002, {});
+
+    const auto final_snapshot = ledger.Snapshot();
+
+    const auto verify = [&](const auto& candidate)
+    {
+        return CheckHybridMultiBlockRecovery(
+            params, initial, parent, 49999,
+            candidate, final_snapshot);
+    };
+
+    // Accept valid consecutive recovery.
+    BOOST_CHECK(verify(blocks));
+
+    // Reject incorrect parent.
+    auto corrupted = blocks;
+    corrupted[1].parent = wrong;
+    BOOST_CHECK(!verify(corrupted));
+
+    // Reject incorrect height.
+    corrupted = blocks;
+    corrupted[1].height++;
+    BOOST_CHECK(!verify(corrupted));
+
+    // Reject missing intermediate block.
+    corrupted = blocks;
+    corrupted.erase(corrupted.begin() + 1);
+    BOOST_CHECK(!verify(corrupted));
+
+    // Reject reordered blocks.
+    corrupted = blocks;
+    std::swap(corrupted[0], corrupted[1]);
+    BOOST_CHECK(!verify(corrupted));
+
+    // Reject duplicate blocks.
+    corrupted = blocks;
+    corrupted.push_back(corrupted.back());
+    BOOST_CHECK(!verify(corrupted));
+
+    // Reject corrupted undo records.
+    corrupted = blocks;
+    corrupted[1].undo.previous_height++;
+    BOOST_CHECK(!verify(corrupted));
+
+    // Reject altered staking balances.
+    corrupted = blocks;
+    corrupted[1].next.bonds.at(
+        event.validator).committed += COIN;
+    BOOST_CHECK(!verify(corrupted));
+
+    // Reject modified historical events.
+    corrupted = blocks;
+    corrupted[0].events[0].committed += COIN;
+    BOOST_CHECK(!verify(corrupted));
+
+    // Reject missing final block.
+    corrupted = blocks;
+    corrupted.pop_back();
+    BOOST_CHECK(!verify(corrupted));
+
+    // Reject empty recovery for a different final state.
+    BOOST_CHECK(!verify(
+        std::vector<HybridRecoveryContentBlock>{}));
+
+    // Reject incorrect final snapshot.
+    auto bad_final = final_snapshot;
+    bad_final.tip = wrong;
+
+    BOOST_CHECK(!CheckHybridMultiBlockRecovery(
+        params, initial, parent, 49999,
+        blocks, bad_final));
+
+    // Reject incorrect initial height.
+    BOOST_CHECK(!CheckHybridMultiBlockRecovery(
+        params, initial, parent, 49998,
+        blocks, final_snapshot));
+
+    // Verify recovery beginning after activation.
+    std::vector<HybridRecoveryContentBlock> remaining{
+        blocks[1], blocks[2]};
+
+    BOOST_CHECK(CheckHybridMultiBlockRecovery(
+        params, blocks[0].next, first, 50000,
+        remaining, final_snapshot));
+
+    // Accept an unchanged, valid state.
+    BOOST_CHECK(CheckHybridMultiBlockRecovery(
+        params, final_snapshot, third, 50002,
+        {}, final_snapshot));
+
+    // Original recovery remains valid after rejection tests.
+    BOOST_CHECK(verify(blocks));
+}
