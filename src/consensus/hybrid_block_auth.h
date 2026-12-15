@@ -125,6 +125,81 @@ inline bool CheckBlockStakeAuthorization(
     return true;
 }
 
+
+// Experimental event extraction.
+// Requires ordinary transaction and script validation.
+// Preserve output on failure.
+inline bool ExtractAuthenticatedStakeEvents(
+    const CBlock& block,
+    const CCoinsView& parent_utxos,
+    const HeightStakeLedger& ledger,
+    const uint256& genesis,
+    uint32_t parent_height,
+    uint32_t candidate_height,
+    std::vector<StakeEvent>& output)
+{
+    if (!CheckBlockStakeAuthorization(
+            block, parent_utxos, ledger, genesis,
+            parent_height, candidate_height))
+        return false;
+
+    std::vector<StakeEvent> candidate;
+    std::set<std::string> validators;
+    std::set<StakeOutpoint> outpoints;
+
+    for (const auto& tx : block.vtx) {
+        StakeEnvelope intent;
+        const auto result = ScanStakeIntent(*tx, intent);
+
+        if (result == StakeIntentScanResult::INVALID)
+            return false;
+
+        if (result == StakeIntentScanResult::NONE)
+            continue;
+
+        StakeEvent event{};
+        event.validator = intent.validator_id.GetHex();
+        event.outpoint = intent.outpoint;
+
+        if (!validators.insert(event.validator).second ||
+            !outpoints.insert(event.outpoint).second)
+            return false;
+
+        switch (intent.intent) {
+        case StakeIntent::BOND: {
+            Coin coin;
+
+            if (!parent_utxos.GetCoin(
+                    COutPoint{
+                        Txid::FromUint256(intent.outpoint.txid),
+                        intent.outpoint.vout}, coin) ||
+                coin.IsSpent())
+                return false;
+
+            event.type = StakeEventType::BOND;
+            event.committed = coin.out.nValue;
+            break;
+        }
+
+        case StakeIntent::EXIT:
+            event.type = StakeEventType::EXIT;
+            break;
+
+        case StakeIntent::WITHDRAW:
+            event.type = StakeEventType::WITHDRAW;
+            break;
+
+        default:
+            return false;
+        }
+
+        candidate.push_back(event);
+    }
+
+    output = std::move(candidate);
+    return true;
+}
+
 } // namespace Consensus::Hybrid
 
 #endif

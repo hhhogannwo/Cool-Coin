@@ -8188,3 +8188,94 @@ BOOST_AUTO_TEST_CASE(hybrid_block_withdrawal_security)
 
     BOOST_CHECK(ledger.IsLocked(stake));
 }
+
+BOOST_AUTO_TEST_CASE(hybrid_event_extraction_security)
+{
+    using namespace Consensus::Hybrid;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-event-extraction-test",
+         .cache_bytes = 1 << 20,
+         .memory_only = true}, {}};
+
+    CCoinsViewCache view(&db);
+    HeightStakeLedger ledger;
+
+    uint256 parent;
+    uint256 genesis;
+
+    parent.SetHex("49999");
+    genesis.SetHex("1234");
+
+    view.SetBestBlock(parent);
+
+    CBlock block;
+    block.hashPrevBlock = parent;
+
+    CMutableTransaction tx;
+    tx.vin.resize(1);
+    tx.vout.resize(1);
+    tx.vout[0].nValue = 0;
+
+    block.vtx.push_back(MakeTransactionRef(tx));
+
+    StakeEvent sentinel{};
+    sentinel.type = StakeEventType::BOND;
+    sentinel.validator = "preserved-output";
+    sentinel.committed = 1000 * COIN;
+
+    std::vector<StakeEvent> events{sentinel};
+
+    // Reject incorrect candidate height.
+    BOOST_CHECK(!ExtractAuthenticatedStakeEvents(
+        block, view, ledger, genesis,
+        49999, 50001, events));
+
+    BOOST_REQUIRE_EQUAL(events.size(), 1U);
+    BOOST_CHECK_EQUAL(
+        events.front().validator, "preserved-output");
+
+    // Reject missing chain identity.
+    BOOST_CHECK(!ExtractAuthenticatedStakeEvents(
+        block, view, ledger, uint256{},
+        49999, 50000, events));
+
+    BOOST_REQUIRE_EQUAL(events.size(), 1U);
+
+    // Ordinary blocks produce no staking events.
+    BOOST_REQUIRE(ExtractAuthenticatedStakeEvents(
+        block, view, ledger, genesis,
+        49999, 50000, events));
+
+    BOOST_CHECK(events.empty());
+
+    // Reject unauthorized staking registration.
+    StakeEnvelope intent{};
+    intent.intent = StakeIntent::BOND;
+    intent.validator_id.SetHex("1234");
+    intent.outpoint.txid.SetHex("abcd");
+    intent.outpoint.vout = 0;
+
+    uint256 funding;
+    funding.SetHex("9876");
+    tx.vin[0].prevout = COutPoint(
+        Txid::FromUint256(funding), 0);
+
+    tx.vout[0].scriptPubKey =
+        EncodeStakeEnvelope(intent);
+
+    block.vtx[0] = MakeTransactionRef(tx);
+
+    events.push_back(sentinel);
+
+    BOOST_CHECK(!ExtractAuthenticatedStakeEvents(
+        block, view, ledger, genesis,
+        49999, 50000, events));
+
+    BOOST_REQUIRE_EQUAL(events.size(), 1U);
+    BOOST_CHECK_EQUAL(
+        events.front().validator, "preserved-output");
+
+    BOOST_CHECK_EQUAL(
+        events.front().committed, 1000 * COIN);
+}
