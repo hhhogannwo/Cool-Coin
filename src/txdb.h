@@ -105,7 +105,7 @@ public:
     // Requires authenticated history and exclusive access.
     bool BatchWriteHybrid(
         CCoinsMap& mapCoins,
-        const Consensus::Hybrid::HybridDBTransition& transition);
+        const Consensus::Hybrid::HybridDBTransition& transition) override;
 
     bool BatchWrite(CCoinsMap &mapCoins, const uint256 &hashBlock, bool erase = true) override;
     std::unique_ptr<CCoinsViewCursor> Cursor() const override;

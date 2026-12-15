@@ -8821,3 +8821,127 @@ BOOST_AUTO_TEST_CASE(hybrid_cache_flush_security)
     BOOST_CHECK(!cache.FlushHybrid(transition));
     BOOST_CHECK(db.GetBestBlock() == block);
 }
+
+BOOST_AUTO_TEST_CASE(hybrid_production_cache_security)
+{
+    using namespace Consensus::Hybrid;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-production-cache-test",
+         .cache_bytes = 1 << 23,
+         .memory_only = true}, {}};
+
+    CCoinsViewErrorCatcher catcher(&db);
+    CCoinsViewCache cache(&catcher);
+
+    uint256 parent, block, funding;
+
+    parent.SetHex("49999");
+    block.SetHex("50000");
+    funding.SetHex("abcd545");
+
+    cache.SetBestBlock(parent);
+
+    BOOST_REQUIRE(cache.Flush());
+    BOOST_CHECK(db.GetBestBlock() == parent);
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, block, 50000, {}, undo));
+
+    HybridDBTransition transition;
+
+    transition.old_tip = parent;
+    transition.new_tip = block;
+    transition.next = ledger.Snapshot();
+    transition.added_undo.push_back(undo);
+
+    const COutPoint outpoint{
+        Txid::FromUint256(funding), 0};
+
+    cache.AddCoin(
+        outpoint,
+        Coin(CTxOut(1000 * COIN,
+                    CScript() << OP_TRUE),
+             50000, false),
+        false);
+
+    cache.SetBestBlock(block);
+
+    // Production wrapper must reject missing journals.
+    BOOST_CHECK(!cache.FlushHybrid(transition));
+    BOOST_CHECK(cache.HaveCoin(outpoint));
+    BOOST_CHECK(!db.HaveCoin(outpoint));
+
+    BOOST_REQUIRE(db.BeginStakeTransition(transition));
+
+    // Reject incorrect transition identity.
+    auto invalid = transition;
+    invalid.new_tip.SetHex("50001");
+
+    BOOST_CHECK(!cache.FlushHybrid(invalid));
+    BOOST_CHECK(db.HasPendingHybridTransition());
+    BOOST_CHECK(cache.HaveCoin(outpoint));
+
+    // Reject a nested cache.
+    CCoinsViewCache nested(&cache);
+    nested.SetBestBlock(block);
+
+    BOOST_CHECK(!nested.FlushHybrid(transition));
+
+    // Reject an error catcher wrapping a nested cache.
+    CCoinsViewErrorCatcher nested_catcher(&cache);
+    CCoinsViewCache wrapped_nested(&nested_catcher);
+
+    wrapped_nested.SetBestBlock(block);
+
+    BOOST_CHECK(!wrapped_nested.FlushHybrid(transition));
+
+    // Reject unsupported generic backed views.
+    CCoinsViewBacked unsupported(&db);
+    CCoinsViewCache unsupported_cache(&unsupported);
+
+    unsupported_cache.SetBestBlock(block);
+
+    BOOST_CHECK(!unsupported_cache.FlushHybrid(transition));
+
+    BOOST_CHECK(db.HasPendingHybridTransition());
+    BOOST_CHECK(!db.HaveCoin(outpoint));
+    BOOST_CHECK(cache.HaveCoin(outpoint));
+
+    // Complete through the production error catcher.
+    BOOST_REQUIRE(cache.FlushHybrid(transition));
+
+    BOOST_CHECK_EQUAL(cache.GetCacheSize(), 0U);
+    BOOST_CHECK(!db.HasPendingHybridTransition());
+    BOOST_CHECK(db.GetHeadBlocks().empty());
+    BOOST_CHECK(db.GetBestBlock() == block);
+
+    Coin stored;
+
+    BOOST_REQUIRE(db.GetCoin(outpoint, stored));
+    BOOST_CHECK_EQUAL(stored.out.nValue, 1000 * COIN);
+
+    HeightStakeSnapshot snapshot;
+
+    BOOST_REQUIRE(
+        db.ReadStakeSnapshot(snapshot) ==
+        HybridStorageReadResult::FOUND);
+
+    BOOST_CHECK(snapshot.tip == block);
+    BOOST_CHECK_EQUAL(snapshot.height, 50000U);
+
+    HeightBlockUndo stored_undo;
+
+    BOOST_REQUIRE(
+        db.ReadStakeUndo(block, stored_undo) ==
+        HybridStorageReadResult::FOUND);
+
+    BOOST_CHECK(stored_undo.block == block);
+
+    // Repeated completion must fail.
+    BOOST_CHECK(!cache.FlushHybrid(transition));
+    BOOST_CHECK(db.GetBestBlock() == block);
+}

@@ -169,6 +169,10 @@ private:
 };
 
 /** Abstract view on the open txout dataset. */
+namespace Consensus::Hybrid {
+struct HybridDBTransition;
+}
+
 class CCoinsView
 {
 public:
@@ -192,6 +196,11 @@ public:
 
     //! Do a bulk modification (multiple Coin changes + BestBlock change).
     //! The passed mapCoins can be modified.
+    // Unsupported views reject atomic hybrid writes.
+    virtual bool BatchWriteHybrid(
+        CCoinsMap& mapCoins,
+        const Consensus::Hybrid::HybridDBTransition& transition);
+
     virtual bool BatchWrite(CCoinsMap &mapCoins, const uint256 &hashBlock, bool erase = true);
 
     //! Get a cursor to iterate over the whole state
@@ -225,10 +234,6 @@ public:
 
 
 /** CCoinsView that adds a memory cache for transactions to another CCoinsView */
-
-namespace Consensus::Hybrid {
-struct HybridDBTransition;
-}
 
 class CCoinsViewCache : public CCoinsViewBacked
 {
@@ -386,6 +391,11 @@ class CCoinsViewErrorCatcher final : public CCoinsViewBacked
 {
 public:
     explicit CCoinsViewErrorCatcher(CCoinsView* view) : CCoinsViewBacked(view) {}
+
+    bool BatchWriteHybrid(
+        CCoinsMap& mapCoins,
+        const Consensus::Hybrid::HybridDBTransition& transition) override;
+
 
     void AddReadErrCallback(std::function<void()> f) {
         m_err_callbacks.emplace_back(std::move(f));
