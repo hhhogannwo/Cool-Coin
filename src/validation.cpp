@@ -8,6 +8,7 @@
 #endif
 
 #include <validation.h>
+#include <consensus/hybrid_db_journal.h>
 
 #include <arith_uint256.h>
 #include <chain.h>
@@ -4584,6 +4585,28 @@ bool Chainstate::ReplayBlocks()
     // Never allow ordinary recovery to bypass a pending
     // hybrid transition, including malformed journals.
     if (db.HasPendingHybridTransition()) {
+        Consensus::Hybrid::HybridDBTransition transition;
+
+        if (db.ReadPendingHybridTransition(transition) !=
+            Consensus::Hybrid::HybridStorageReadResult::FOUND) {
+            return error("ReplayBlocks(): invalid hybrid recovery journal");
+        }
+
+        uint256 recovery_best;
+        std::vector<uint256> recovery_heads;
+
+        if (!db.ReadRecoveryMarkers(
+                recovery_best, recovery_heads)) {
+            return error("ReplayBlocks(): invalid hybrid recovery markers");
+        }
+
+        if (!Consensus::Hybrid::CheckHybridJournalRecovery(
+                transition, recovery_best, recovery_heads)) {
+            return error("ReplayBlocks(): hybrid journal marker mismatch");
+        }
+
+        // Automatic recovery remains disabled until historical
+        // staking events and UTXO changes are authenticated.
         return error("ReplayBlocks(): pending hybrid recovery journal");
     }
 
