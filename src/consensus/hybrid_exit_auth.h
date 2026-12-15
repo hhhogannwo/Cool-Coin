@@ -5,6 +5,8 @@
 // Not connected to live consensus validation.
 
 #include <consensus/hybrid_auth.h>
+#include <consensus/hybrid_proof_carrier.h>
+#include <consensus/hybrid_tx_intent.h>
 #include <consensus/hybrid_bond_auth.h>
 #include <consensus/hybrid_event_envelope.h>
 #include <consensus/hybrid_height_ledger.h>
@@ -122,6 +124,82 @@ inline bool VerifyExitIntentOwner(
 
     return VerifyP2WPKHRegistration(
         coin.out, owner, digest, signature);
+}
+
+
+// Experimental transaction-bound EXIT verification.
+// Requires trusted parent UTXO and staking state.
+inline bool VerifyEmbeddedExitAuthorization(
+    const CTransaction& tx,
+    const CCoinsView& view,
+    const HeightStakeLedger& parent_ledger,
+    const uint256& genesis,
+    uint32_t tip_height,
+    uint32_t exit_height)
+{
+    if (tx.IsCoinBase() ||
+        exit_height == 0 ||
+        exit_height - 1 != tip_height)
+        return false;
+
+    StakeEnvelope intent;
+
+    if (ScanStakeIntent(tx, intent) !=
+            StakeIntentScanResult::ONE ||
+        intent.intent != StakeIntent::EXIT)
+        return false;
+
+    StakeProofCarrier proof;
+
+    if (!ScanStakeProofCarrier(tx, proof))
+        return false;
+
+    CMutableTransaction unsigned_tx(tx);
+
+    size_t removed = 0;
+
+    for (auto it = unsigned_tx.vout.begin();
+         it != unsigned_tx.vout.end();) {
+
+        StakeProofCarrier candidate;
+
+        if (DecodeStakeProofCarrier(
+                it->scriptPubKey, candidate)) {
+
+            if (it->nValue != 0)
+                return false;
+
+            it = unsigned_tx.vout.erase(it);
+            ++removed;
+        } else {
+            ++it;
+        }
+    }
+
+    if (removed != 1)
+        return false;
+
+    for (auto& input : unsigned_tx.vin) {
+        input.scriptSig.clear();
+        input.scriptWitness.SetNull();
+    }
+
+    const uint256 digest = ExitAuthorizationDigest(
+        genesis,
+        CTransaction(unsigned_tx).GetHash().ToUint256(),
+        intent.validator_id.GetHex(),
+        intent.outpoint,
+        exit_height,
+        proof.nonce);
+
+    return VerifyExitIntentOwner(
+        view,
+        parent_ledger,
+        intent,
+        proof.owner,
+        proof.signature,
+        digest,
+        tip_height);
 }
 
 } // namespace Consensus::Hybrid

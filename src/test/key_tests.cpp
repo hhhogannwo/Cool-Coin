@@ -7732,3 +7732,183 @@ BOOST_FIXTURE_TEST_CASE(hybrid_utxo_writer_marker_security, BasicTestingSetup)
         BOOST_CHECK(db.GetHeadBlocks().empty());
     }
 }
+
+BOOST_FIXTURE_TEST_CASE(hybrid_embedded_exit_security, BasicTestingSetup)
+{
+    using namespace Consensus::Hybrid;
+
+    CCoinsView base;
+    CCoinsViewCache view(&base);
+
+    CKey owner;
+    owner.MakeNewKey(true);
+
+    CKey attacker;
+    attacker.MakeNewKey(true);
+
+    StakeEnvelope intent;
+    intent.intent = StakeIntent::EXIT;
+    intent.validator_id = Hash160(owner.GetPubKey());
+    intent.outpoint.txid.SetHex("abcd1234");
+    intent.outpoint.vout = 0;
+
+    CTxOut deposit;
+    deposit.nValue = 2000 * COIN;
+    deposit.scriptPubKey = CScript() << OP_0 <<
+        std::vector<unsigned char>(
+            intent.validator_id.begin(),
+            intent.validator_id.end());
+
+    view.AddCoin(
+        COutPoint{
+            Txid::FromUint256(intent.outpoint.txid), 0},
+        Coin(std::move(deposit), 100, false),
+        false);
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    StakeEvent bond;
+    bond.type = StakeEventType::BOND;
+    bond.validator = intent.validator_id.GetHex();
+    bond.outpoint = intent.outpoint;
+    bond.committed = 2000 * COIN;
+
+    uint256 parent;
+    parent.SetHex("1000");
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, parent, 100, {bond}, undo));
+
+    for (uint32_t height = 101; height <= 200; ++height) {
+        uint256 next;
+        next.begin()[0] = static_cast<unsigned char>(height);
+        next.begin()[1] = 0x42;
+
+        BOOST_REQUIRE(ledger.Apply(
+            parent, next, height, {}, undo));
+
+        parent = next;
+    }
+
+    BOOST_REQUIRE(ledger.IsBonded(
+        intent.validator_id.GetHex()));
+
+    uint256 genesis;
+    genesis.SetHex("123456");
+
+    uint256 funding;
+    funding.SetHex("987654");
+
+    CMutableTransaction tx;
+    tx.vin.emplace_back(
+        COutPoint{Txid::FromUint256(funding), 0});
+
+    tx.vout.emplace_back(
+        0, EncodeStakeEnvelope(intent));
+
+    tx.vout.emplace_back(
+        COIN, CScript() << OP_TRUE);
+
+    StakeProofCarrier proof;
+    proof.owner = owner.GetPubKey();
+    proof.nonce.SetHex("5555");
+
+    const auto digest = ExitAuthorizationDigest(
+        genesis,
+        CTransaction(tx).GetHash().ToUint256(),
+        intent.validator_id.GetHex(),
+        intent.outpoint,
+        201,
+        proof.nonce);
+
+    BOOST_REQUIRE(owner.Sign(
+        digest, proof.signature));
+
+    tx.vout.emplace_back(
+        0, EncodeStakeProofCarrier(proof));
+
+    const auto verify = [&](const CMutableTransaction& candidate) {
+        return VerifyEmbeddedExitAuthorization(
+            CTransaction(candidate),
+            view, ledger, genesis, 200, 201);
+    };
+
+    BOOST_REQUIRE(verify(tx));
+
+    // Missing proof.
+    auto bad = tx;
+    bad.vout.pop_back();
+    BOOST_CHECK(!verify(bad));
+
+    // Duplicate proof.
+    bad = tx;
+    bad.vout.push_back(tx.vout.back());
+    BOOST_CHECK(!verify(bad));
+
+    // Nonzero proof output.
+    bad = tx;
+    bad.vout.back().nValue = 1;
+    BOOST_CHECK(!verify(bad));
+
+    // Modified payment.
+    bad = tx;
+    bad.vout[1].nValue += 1;
+    BOOST_CHECK(!verify(bad));
+
+    // Modified transaction locktime.
+    bad = tx;
+    bad.nLockTime += 1;
+    BOOST_CHECK(!verify(bad));
+
+    // Forged signature.
+    auto forged = proof;
+    BOOST_REQUIRE(attacker.Sign(
+        digest, forged.signature));
+
+    bad = tx;
+    bad.vout.back().scriptPubKey =
+        EncodeStakeProofCarrier(forged);
+
+    BOOST_CHECK(!verify(bad));
+
+    // Unauthorized public key.
+    forged.owner = attacker.GetPubKey();
+
+    bad.vout.back().scriptPubKey =
+        EncodeStakeProofCarrier(forged);
+
+    BOOST_CHECK(!verify(bad));
+
+    // Modified nonce.
+    forged = proof;
+    forged.nonce.begin()[0] ^= 1;
+
+    bad = tx;
+    bad.vout.back().scriptPubKey =
+        EncodeStakeProofCarrier(forged);
+
+    BOOST_CHECK(!verify(bad));
+
+    // Incorrect activation context.
+    BOOST_CHECK(!VerifyEmbeddedExitAuthorization(
+        CTransaction(tx),
+        view, ledger, genesis, 200, 202));
+
+    // Cross-chain replay.
+    uint256 other_genesis = genesis;
+    other_genesis.begin()[0] ^= 1;
+
+    BOOST_CHECK(!VerifyEmbeddedExitAuthorization(
+        CTransaction(tx),
+        view, ledger, other_genesis, 200, 201));
+
+    // Missing bonded parent state.
+    HeightStakeLedger empty;
+
+    BOOST_CHECK(!VerifyEmbeddedExitAuthorization(
+        CTransaction(tx),
+        view, empty, genesis, 200, 201));
+
+    BOOST_REQUIRE(verify(tx));
+}
