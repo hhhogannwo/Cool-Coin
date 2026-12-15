@@ -136,7 +136,10 @@ bool CCoinsViewDB::BatchWrite(CCoinsMap &mapCoins, const uint256 &hashBlock, boo
         it = erase ? mapCoins.erase(it) : std::next(it);
         if (batch.SizeEstimate() > m_options.batch_write_bytes) {
             LogPrint(BCLog::COINDB, "Writing partial batch of %.2f MiB\n", batch.SizeEstimate() * (1.0 / 1048576.0));
-            m_db->WriteBatch(batch);
+            if (!m_db->WriteBatch(batch)) {
+                LogPrintf("Partial UTXO database write failed.\n");
+                return false;
+            }
             batch.Clear();
             if (m_options.simulate_crash_ratio) {
                 static FastRandomContext rng;
