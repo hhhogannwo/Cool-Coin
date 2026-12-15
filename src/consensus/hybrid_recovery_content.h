@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <limits>
+#include <set>
+#include <utility>
 
 namespace Consensus::Hybrid {
 
@@ -190,6 +192,85 @@ inline bool VerifyHybridRecoveryRollback(
     output = previous;
 
     return true;
+}
+
+// Requires an independently authenticated ancestor snapshot,
+// validated block history and authenticated staking events.
+// Both competing branches must reproduce their recorded states.
+inline bool CheckHybridReorganizationContent(
+    const Consensus::Params& params,
+    const HeightStakeSnapshot& ancestor,
+    const uint256& ancestor_tip,
+    int ancestor_height,
+    const std::vector<HybridRecoveryContentBlock>& old_branch,
+    const std::vector<HybridRecoveryContentBlock>& new_branch,
+    const HeightStakeSnapshot& old_snapshot,
+    const HeightStakeSnapshot& new_snapshot)
+{
+    if (!CheckHybridDBConsistency(
+            params, ancestor, ancestor_tip, ancestor_height))
+        return false;
+
+    if (old_branch.empty() && new_branch.empty())
+        return false;
+
+    std::set<uint256> visited;
+    visited.insert(ancestor_tip);
+
+    for (const auto& entry : old_branch) {
+        if (entry.block.IsNull() ||
+            !visited.insert(entry.block).second)
+            return false;
+    }
+
+    for (const auto& entry : new_branch) {
+        if (entry.block.IsNull() ||
+            !visited.insert(entry.block).second)
+            return false;
+    }
+
+    if (!CheckHybridMultiBlockRecovery(
+            params,
+            ancestor,
+            ancestor_tip,
+            ancestor_height,
+            old_branch,
+            old_snapshot))
+        return false;
+
+    if (!CheckHybridMultiBlockRecovery(
+            params,
+            ancestor,
+            ancestor_tip,
+            ancestor_height,
+            new_branch,
+            new_snapshot))
+        return false;
+
+    HeightStakeSnapshot current = old_snapshot;
+
+    for (auto it = old_branch.rbegin();
+         it != old_branch.rend(); ++it) {
+
+        HeightStakeSnapshot previous;
+
+        if (!VerifyHybridRecoveryRollback(
+                params,
+                current,
+                it->parent,
+                it->height - 1,
+                it->block,
+                it->height,
+                it->events,
+                it->undo,
+                previous))
+            return false;
+
+        current = std::move(previous);
+    }
+
+    return EqualHybridRecoveryContent(
+        current, ancestor);
 }
 
 } // namespace Consensus::Hybrid

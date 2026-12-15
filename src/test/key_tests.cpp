@@ -7333,3 +7333,214 @@ BOOST_AUTO_TEST_CASE(hybrid_recovery_rollback_security)
     BOOST_CHECK(output.bonds.empty());
     BOOST_CHECK(output.claims.empty());
 }
+
+BOOST_AUTO_TEST_CASE(hybrid_reorganization_content_security)
+{
+    using namespace Consensus::Hybrid;
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+
+    uint256 ancestor_tip;
+    uint256 old_one;
+    uint256 old_two;
+    uint256 new_one;
+    uint256 new_two;
+    uint256 new_three;
+
+    ancestor_tip.SetHex("49999");
+    old_one.SetHex("50001");
+    old_two.SetHex("50002");
+    new_one.SetHex("60001");
+    new_two.SetHex("60002");
+    new_three.SetHex("60003");
+
+    HeightStakeLedger old_ledger;
+    HeightStakeLedger new_ledger;
+
+    const auto ancestor = old_ledger.Snapshot();
+
+    StakeEvent old_bond{};
+    old_bond.type = StakeEventType::BOND;
+    old_bond.validator = "old-branch-validator";
+    old_bond.outpoint.txid.SetHex("abcd");
+    old_bond.outpoint.vout = 1;
+    old_bond.committed = 1000 * COIN;
+
+    StakeEvent new_bond = old_bond;
+    new_bond.validator = "new-branch-validator";
+    new_bond.outpoint.txid.SetHex("dcba");
+    new_bond.committed = 2000 * COIN;
+
+    std::vector<HybridRecoveryContentBlock> old_branch;
+    std::vector<HybridRecoveryContentBlock> new_branch;
+
+    const auto append = [&](
+        HeightStakeLedger& ledger,
+        std::vector<HybridRecoveryContentBlock>& branch,
+        const uint256& parent,
+        const uint256& block,
+        int height,
+        const std::vector<StakeEvent>& events)
+    {
+        HybridRecoveryContentBlock entry;
+
+        entry.parent = parent;
+        entry.block = block;
+        entry.height = height;
+        entry.events = events;
+
+        BOOST_REQUIRE(ApplyHybridTransition(
+            params,
+            ledger,
+            parent,
+            height - 1,
+            parent,
+            block,
+            height,
+            events,
+            entry.undo));
+
+        entry.next = ledger.Snapshot();
+
+        branch.push_back(entry);
+    };
+
+    append(old_ledger, old_branch,
+           ancestor_tip, old_one, 50000, {old_bond});
+
+    append(old_ledger, old_branch,
+           old_one, old_two, 50001, {});
+
+    append(new_ledger, new_branch,
+           ancestor_tip, new_one, 50000, {new_bond});
+
+    append(new_ledger, new_branch,
+           new_one, new_two, 50001, {});
+
+    append(new_ledger, new_branch,
+           new_two, new_three, 50002, {});
+
+    const auto old_snapshot = old_ledger.Snapshot();
+    const auto new_snapshot = new_ledger.Snapshot();
+
+    const auto verify = [&](
+        const std::vector<HybridRecoveryContentBlock>& old_path,
+        const std::vector<HybridRecoveryContentBlock>& new_path,
+        const HeightStakeSnapshot& old_state,
+        const HeightStakeSnapshot& new_state)
+    {
+        return CheckHybridReorganizationContent(
+            params,
+            ancestor,
+            ancestor_tip,
+            49999,
+            old_path,
+            new_path,
+            old_state,
+            new_state);
+    };
+
+    // Valid competing branches.
+    BOOST_CHECK(verify(
+        old_branch, new_branch,
+        old_snapshot, new_snapshot));
+
+    // Forward-only recovery.
+    BOOST_CHECK(verify(
+        {}, new_branch,
+        ancestor, new_snapshot));
+
+    // Rollback-only recovery.
+    BOOST_CHECK(verify(
+        old_branch, {},
+        old_snapshot, ancestor));
+
+    // Reject empty transition.
+    BOOST_CHECK(!verify(
+        {}, {}, ancestor, ancestor));
+
+    // Reject overlapping branches.
+    BOOST_CHECK(!verify(
+        old_branch, old_branch,
+        old_snapshot, old_snapshot));
+
+    // Reject corrupted old undo.
+    auto bad_old = old_branch;
+
+    bad_old.back().undo.previous_height++;
+
+    BOOST_CHECK(!verify(
+        bad_old, new_branch,
+        old_snapshot, new_snapshot));
+
+    // Reject corrupted new undo.
+    auto bad_new = new_branch;
+
+    bad_new.back().undo.previous_height++;
+
+    BOOST_CHECK(!verify(
+        old_branch, bad_new,
+        old_snapshot, new_snapshot));
+
+    // Reject modified staking event.
+    bad_new = new_branch;
+
+    bad_new.front().events.front().committed += COIN;
+
+    BOOST_CHECK(!verify(
+        old_branch, bad_new,
+        old_snapshot, new_snapshot));
+
+    // Reject missing intermediate block.
+    bad_new = new_branch;
+
+    bad_new.erase(bad_new.begin() + 1);
+
+    BOOST_CHECK(!verify(
+        old_branch, bad_new,
+        old_snapshot, new_snapshot));
+
+    // Reject incorrect parent.
+    bad_new = new_branch;
+
+    bad_new.back().parent = old_one;
+
+    BOOST_CHECK(!verify(
+        old_branch, bad_new,
+        old_snapshot, new_snapshot));
+
+    // Reject duplicate block.
+    bad_new = new_branch;
+
+    bad_new.push_back(bad_new.back());
+
+    BOOST_CHECK(!verify(
+        old_branch, bad_new,
+        old_snapshot, new_snapshot));
+
+    // Reject incorrect final staking state.
+    auto bad_snapshot = new_snapshot;
+
+    bad_snapshot.bonds.at(
+        "new-branch-validator").committed += COIN;
+
+    BOOST_CHECK(!verify(
+        old_branch, new_branch,
+        old_snapshot, bad_snapshot));
+
+    // Reject incorrect old staking state.
+    bad_snapshot = old_snapshot;
+
+    bad_snapshot.bonds.at(
+        "old-branch-validator").committed += COIN;
+
+    BOOST_CHECK(!verify(
+        old_branch, new_branch,
+        bad_snapshot, new_snapshot));
+
+    // Original valid transition remains valid.
+    BOOST_CHECK(verify(
+        old_branch, new_branch,
+        old_snapshot, new_snapshot));
+}
