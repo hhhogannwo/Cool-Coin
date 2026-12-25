@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='utf-8'?>
+<RCC>
+  <qresource prefix="/">
+    <file alias="CoolWallet-Top-Banner.png">icons/CoolWallet-Top-Banner.png</file>
+    <file alias="Galactic-Wallet-Reference.png">assets/Galactic-Wallet-Reference.png</file>
+    <file alias="Galactic-Starfield.png">assets/Galactic-Starfield.png</file>
+    <file alias="Galactic-Header.png">assets/Galactic-Header-Candidate.png</file>
+    <file alias="Galactic-Decorative.png">assets/Galactic-Decorative-Preview.png</file>
+  </qresource>
+</RCC>
