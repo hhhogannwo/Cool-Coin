@@ -58,7 +58,30 @@ void TestBIP324PacketVector(
     BIP324Cipher cipher(key, ellswift_ours);
     BOOST_CHECK(!cipher);
     BOOST_CHECK(cipher.GetOurPubKey() == ellswift_ours);
-    cipher.Initialize(ellswift_theirs, in_initiating);
+    // Published Bitcoin BIP324 vectors use Bitcoin mainnet magic.
+    constexpr std::array<unsigned char, 4> vector_magic{
+        0xf9, 0xbe, 0xb4, 0xd9};
+
+    cipher.InitializeForNetwork(
+        ellswift_theirs, in_initiating, false, vector_magic);
+
+    // Cool Coin must retain its separate network identity.
+    BIP324Cipher native_cipher(key, ellswift_ours);
+    native_cipher.Initialize(ellswift_theirs, in_initiating);
+
+    BIP324Cipher explicit_native(key, ellswift_ours);
+    explicit_native.InitializeForNetwork(
+        ellswift_theirs, in_initiating, false,
+        Params().MessageStart());
+
+    BOOST_CHECK(
+        native_cipher.GetSessionID() ==
+        explicit_native.GetSessionID());
+
+    BOOST_CHECK(
+        native_cipher.GetSessionID() !=
+        cipher.GetSessionID());
+
     BOOST_CHECK(cipher);
 
     // Compare session variables.
@@ -105,7 +128,10 @@ void TestBIP324PacketVector(
         BIP324Cipher dec_cipher(key, ellswift_ours);
         BOOST_CHECK(!dec_cipher);
         BOOST_CHECK(dec_cipher.GetOurPubKey() == ellswift_ours);
-        dec_cipher.Initialize(ellswift_theirs, (error == 1) ^ in_initiating, /*self_decrypt=*/true);
+        dec_cipher.InitializeForNetwork(
+            ellswift_theirs,
+            (error == 1) ^ in_initiating,
+            true, vector_magic);
         BOOST_CHECK(dec_cipher);
 
         // Compare session variables.

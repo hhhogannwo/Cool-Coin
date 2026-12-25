@@ -1,3 +1,6 @@
+#include <policy/feerate.h>
+#include <policy/policy.h>
+#include <consensus/hybrid_chainstate_commit.h>
 #include <consensus/hybrid_block_db_transition.h>
 #include <consensus/hybrid_block_auth.h>
 #include <consensus/hybrid_authenticated_transition.h>
@@ -64,14 +67,14 @@
 
 #include <boost/test/unit_test.hpp>
 
-static const std::string strSecret1 = "5HxWvvfubhXpYYpS3tJkw6fq9jE9j18THftkZjHHfmFiWtmAbrj";
-static const std::string strSecret2 = "5KC4ejrDjv152FGwP386VD1i2NYc5KkfSMyv1nGy1VGDxGHqVY3";
-static const std::string strSecret1C = "Kwr371tjA9u2rFSMZjTNun2PXXP3WPZu2afRHTcta6KxEUdm1vEw";
-static const std::string strSecret2C = "L3Hq7a8FEQwJkW1M2GNKDW28546Vp5miewcCzSqUD9kCAXrJdS3g";
-static const std::string addr1 = "1QFqqMUD55ZV3PJEJZtaKCsQmjLT6JkjvJ";
-static const std::string addr2 = "1F5y5E5FMc5YzdJtB9hLaUe43GDxEKXENJ";
-static const std::string addr1C = "1NoJrossxPBKfCHuJXT4HadJrXRE9Fxiqs";
-static const std::string addr2C = "1CRj2HyM1CXWzHAXLQtiGLyggNT9WQqsDs";
+static const std::string strSecret1 = "6EPMsREoTcUAKX6BS7gje5TWnvUFviiyKZsmPvYPW7SaLFJfWe1";
+static const std::string strSecret2 = "6FcubER7bpwQoDYgmGW5CBoPfZniH3MBUFxvqyY4qqT5mgQVVzD";
+static const std::string strSecret1C = "Q65h7Xyv4TYt8jos3rWPCeg2Vh1Jt7AFax74xBKYKVRt7kD6wDWa";
+static const std::string strSecret2C = "QBXV86DS8ibA2zNrWPRKWNfm3DimBoN5DK3rfAY7xYr83oUS4kan";
+static const std::string addr1 = "CfijQPpGx8Y1wXCezKDVtiVSPrYs1TqKcS";
+static const std::string addr2 = "CWYreGRKEf45tmDJru2G9zG5fPSN7JN6T1";
+static const std::string addr1C = "CeGCRrDwqS9rZLCKzGmys6FLUede24ZV4o";
+static const std::string addr2C = "CTtcbLKQtFW3tR4x2ADdqrbiJVfZQD9cFm";
 
 static const std::string strAddressBad = "1HV9Lc3sNHZxwj4Zk6fB38tEmBryq2cBiF";
 
@@ -81,13 +84,13 @@ BOOST_FIXTURE_TEST_SUITE(key_tests, BasicTestingSetup)
 BOOST_AUTO_TEST_CASE(key_test1)
 {
     CKey key1  = DecodeSecret(strSecret1);
-    BOOST_CHECK(key1.IsValid() && !key1.IsCompressed());
+    BOOST_REQUIRE(key1.IsValid() && !key1.IsCompressed());
     CKey key2  = DecodeSecret(strSecret2);
-    BOOST_CHECK(key2.IsValid() && !key2.IsCompressed());
+    BOOST_REQUIRE(key2.IsValid() && !key2.IsCompressed());
     CKey key1C = DecodeSecret(strSecret1C);
-    BOOST_CHECK(key1C.IsValid() && key1C.IsCompressed());
+    BOOST_REQUIRE(key1C.IsValid() && key1C.IsCompressed());
     CKey key2C = DecodeSecret(strSecret2C);
-    BOOST_CHECK(key2C.IsValid() && key2C.IsCompressed());
+    BOOST_REQUIRE(key2C.IsValid() && key2C.IsCompressed());
     CKey bad_key = DecodeSecret(strAddressBad);
     BOOST_CHECK(!bad_key.IsValid());
 
@@ -8308,6 +8311,7 @@ BOOST_AUTO_TEST_CASE(hybrid_authenticated_transition_security)
     block.hashPrevBlock = parent;
 
     Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
 
     // An empty block must never produce a staking transition.
     BOOST_CHECK(!ApplyAuthenticatedHybridBlock(
@@ -8323,6 +8327,16 @@ BOOST_AUTO_TEST_CASE(hybrid_authenticated_transition_security)
     tx.vout[0].nValue = 0;
 
     block.vtx.push_back(MakeTransactionRef(tx));
+
+    // Explicitly verify disabled activation.
+    Consensus::Params disabled{};
+
+    BOOST_CHECK(!ApplyAuthenticatedHybridBlock(
+        disabled, block, view, genesis,
+        49999, 50000, ledger, undo));
+
+    BOOST_CHECK(!ledger.Snapshot().initialized);
+    BOOST_CHECK(undo.block.IsNull());
 
     // Reject invalid height boundaries.
     BOOST_CHECK(!ApplyAuthenticatedHybridBlock(
@@ -8348,7 +8362,21 @@ BOOST_AUTO_TEST_CASE(hybrid_authenticated_transition_security)
     BOOST_CHECK(ledger.Snapshot().bonds.empty());
     BOOST_CHECK(ledger.Snapshot().claims.empty());
     BOOST_CHECK(undo.block.IsNull());
+
+    // Positive control: the same valid transition must
+    // succeed once the correct parent is restored.
+    block.hashPrevBlock = parent;
+
+    BOOST_REQUIRE(ApplyAuthenticatedHybridBlock(
+        params, block, view, genesis,
+        49999, 50000, ledger, undo));
+
+    BOOST_CHECK(ledger.Snapshot().initialized);
+    BOOST_CHECK_EQUAL(ledger.Snapshot().height, 50000U);
+    BOOST_CHECK(ledger.Snapshot().tip == block.GetHash());
+    BOOST_CHECK(undo.block == block.GetHash());
 }
+
 
 BOOST_AUTO_TEST_CASE(hybrid_authenticated_activation_success)
 {
@@ -8693,6 +8721,37 @@ BOOST_AUTO_TEST_CASE(hybrid_block_db_transition_security)
 
     BOOST_CHECK(transition.removed_undo.empty());
 
+
+    // Verify successful rollback across activation.
+    HybridDBTransition rollback;
+
+    BOOST_REQUIRE(BuildHybridRollbackDBTransition(
+        params, block.GetHash(), parent, 50000,
+        transition.next,
+        transition.added_undo[0],
+        rollback));
+
+    BOOST_CHECK(rollback.old_tip == block.GetHash());
+    BOOST_CHECK(rollback.new_tip == parent);
+    BOOST_CHECK(rollback.previous.initialized);
+    BOOST_CHECK(!rollback.next.initialized);
+    BOOST_CHECK(rollback.next.bonds.empty());
+    BOOST_CHECK(rollback.next.claims.empty());
+    BOOST_CHECK(rollback.added_undo.empty());
+
+    BOOST_REQUIRE_EQUAL(rollback.removed_undo.size(), 1);
+    BOOST_CHECK(rollback.removed_undo[0] == block.GetHash());
+
+    // Reject incorrect undo records without changing output.
+    auto wrong_undo = transition.added_undo[0];
+    wrong_undo.block = wrong;
+
+    BOOST_CHECK(!BuildHybridRollbackDBTransition(
+        params, block.GetHash(), parent, 50000,
+        transition.next, wrong_undo, rollback));
+
+    BOOST_CHECK(rollback.new_tip == parent);
+
     const auto saved_tip = transition.new_tip;
 
     BOOST_CHECK(!BuildAuthenticatedBlockDBTransition(
@@ -8725,6 +8784,950 @@ BOOST_AUTO_TEST_CASE(hybrid_block_db_transition_security)
     BOOST_CHECK(transition.new_tip == saved_tip);
     BOOST_CHECK(view.GetBestBlock() == parent);
     BOOST_CHECK(!previous.initialized);
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_rollback_activation_security)
+{
+    using namespace Consensus::Hybrid;
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+
+    uint256 parent;
+    parent.SetHex("590001");
+
+    uint256 block;
+    block.SetHex("590002");
+
+    uint256 wrong;
+    wrong.SetHex("590003");
+
+    HeightStakeSnapshot empty;
+    HybridDBTransition output;
+    HeightBlockUndo invalid_undo;
+
+    // Reject rollback without an initialized ledger.
+    BOOST_CHECK(!BuildHybridRollbackDBTransition(
+        params, block, parent, 50000,
+        empty, invalid_undo, output));
+
+    // Reject rollback before activation.
+    BOOST_CHECK(!BuildHybridRollbackDBTransition(
+        params, block, parent, 49999,
+        empty, invalid_undo, output));
+
+    // Reject an invalid parent.
+    BOOST_CHECK(!BuildHybridRollbackDBTransition(
+        params, block, block, 50000,
+        empty, invalid_undo, output));
+
+    // Reject mismatched undo records.
+    invalid_undo.block = wrong;
+
+    BOOST_CHECK(!BuildHybridRollbackDBTransition(
+        params, block, parent, 50000,
+        empty, invalid_undo, output));
+
+    BOOST_CHECK(output.new_tip.IsNull());
+    BOOST_CHECK(output.removed_undo.empty());
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_atomic_rollback_security)
+{
+    using namespace Consensus::Hybrid;
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-atomic-rollback-test",
+         .cache_bytes = 1 << 23,
+         .memory_only = true}, {}};
+
+    uint256 parent;
+    uint256 block;
+    uint256 funding;
+
+    parent.SetHex("593001");
+    block.SetHex("593002");
+    funding.SetHex("593003");
+
+    CCoinsViewCache cache(&db);
+
+    cache.SetBestBlock(parent);
+    BOOST_REQUIRE(cache.Flush());
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, block, 50000, {}, undo));
+
+    HybridDBTransition forward;
+    forward.old_tip = parent;
+    forward.new_tip = block;
+    forward.next = ledger.Snapshot();
+    forward.added_undo.push_back(undo);
+
+    const COutPoint outpoint{
+        Txid::FromUint256(funding), 0};
+
+    cache.AddCoin(
+        outpoint,
+        Coin(CTxOut(1000 * COIN,
+                    CScript() << OP_TRUE),
+             50000, false),
+        false);
+
+    cache.SetBestBlock(block);
+
+
+    // Reject a cache backed by an unrelated database.
+    CCoinsViewDB unrelated{
+        {.path = "hybrid-unrelated-db-test",
+         .cache_bytes = 1 << 23,
+         .memory_only = true}, {}};
+
+    CCoinsViewCache wrong_cache(&unrelated);
+    wrong_cache.SetBestBlock(block);
+
+    BOOST_CHECK(!CommitHybridChainstate(
+        db, wrong_cache, forward));
+
+    BOOST_CHECK(!db.HasPendingHybridTransition());
+    BOOST_CHECK(db.GetBestBlock() == parent);
+    BOOST_CHECK(!db.HaveCoin(outpoint));
+
+    // Reject a nested cache before creating a journal.
+    CCoinsViewCache nested(&cache);
+    nested.SetBestBlock(block);
+
+    BOOST_CHECK(!CommitHybridChainstate(
+        db, nested, forward));
+
+    BOOST_CHECK(!db.HasPendingHybridTransition());
+    BOOST_CHECK(db.GetBestBlock() == parent);
+
+    BOOST_REQUIRE(CommitHybridChainstate(
+        db, cache, forward));
+
+    BOOST_CHECK(db.GetBestBlock() == block);
+    BOOST_CHECK(db.HaveCoin(outpoint));
+
+    HeightStakeSnapshot snapshot;
+    HeightBlockUndo stored_undo;
+
+    BOOST_REQUIRE(db.ReadStakeSnapshot(snapshot) ==
+                  HybridStorageReadResult::FOUND);
+
+    BOOST_REQUIRE(db.ReadStakeUndo(block, stored_undo) ==
+                  HybridStorageReadResult::FOUND);
+
+    HybridDBTransition rollback;
+
+    BOOST_REQUIRE(BuildHybridRollbackDBTransition(
+        params, block, parent, 50000,
+        snapshot, stored_undo, rollback));
+
+    CCoinsViewCache reverse(&db);
+
+    BOOST_REQUIRE(reverse.SpendCoin(outpoint));
+    reverse.SetBestBlock(parent);
+
+    // Unauthorized rollback must not change storage.
+    BOOST_CHECK(!reverse.FlushHybrid(rollback));
+    BOOST_CHECK(db.GetBestBlock() == block);
+    BOOST_CHECK(db.HaveCoin(outpoint));
+
+    // Commit staking and UTXO rollback atomically.
+    BOOST_REQUIRE(CommitHybridChainstate(
+        db, reverse, rollback));
+
+    BOOST_CHECK(db.GetBestBlock() == parent);
+    BOOST_CHECK(!db.HaveCoin(outpoint));
+    BOOST_CHECK(!db.HasPendingHybridTransition());
+    BOOST_CHECK(db.GetHeadBlocks().empty());
+
+    HeightStakeSnapshot restored;
+    const auto result = db.ReadStakeSnapshot(restored);
+
+    BOOST_CHECK(result == HybridStorageReadResult::FOUND ||
+                result == HybridStorageReadResult::MISSING);
+
+    BOOST_CHECK(!restored.initialized);
+    BOOST_CHECK(restored.bonds.empty());
+    BOOST_CHECK(restored.claims.empty());
+
+    HeightBlockUndo removed;
+
+    BOOST_CHECK(db.ReadStakeUndo(block, removed) ==
+                HybridStorageReadResult::MISSING);
+}
+
+BOOST_AUTO_TEST_CASE(hybrid_production_commit_roundtrip)
+{
+    using namespace Consensus::Hybrid;
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-production-roundtrip-test",
+         .cache_bytes = 1 << 23,
+         .memory_only = true}, {}};
+
+    uint256 parent;
+    uint256 block;
+    uint256 funding;
+
+    parent.SetHex("593001");
+    block.SetHex("593002");
+    funding.SetHex("593003");
+
+    CCoinsViewErrorCatcher catcher(&db);
+    CCoinsViewCache cache(&catcher);
+
+    cache.SetBestBlock(parent);
+    BOOST_REQUIRE(cache.Flush());
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, block, 50000, {}, undo));
+
+    HybridDBTransition forward;
+    forward.old_tip = parent;
+    forward.new_tip = block;
+    forward.next = ledger.Snapshot();
+    forward.added_undo.push_back(undo);
+
+    const COutPoint outpoint{
+        Txid::FromUint256(funding), 0};
+
+    CCoinsViewCache child(&cache);
+
+    child.AddCoin(
+        outpoint,
+        Coin(CTxOut(1000 * COIN,
+                    CScript() << OP_TRUE),
+             50000, false),
+        false);
+
+    child.SetBestBlock(block);
+
+    BOOST_CHECK(child.HaveCoin(outpoint));
+    BOOST_CHECK(!db.HaveCoin(outpoint));
+
+    BOOST_REQUIRE(child.Flush());
+
+    BOOST_CHECK(cache.HaveCoin(outpoint));
+    BOOST_CHECK(cache.GetBestBlock() == block);
+    BOOST_CHECK(db.GetBestBlock() == parent);
+    BOOST_CHECK(!db.HaveCoin(outpoint));
+
+
+    // Reject a cache backed by an unrelated database.
+    CCoinsViewDB unrelated{
+        {.path = "hybrid-unrelated-db-test",
+         .cache_bytes = 1 << 23,
+         .memory_only = true}, {}};
+
+    CCoinsViewCache wrong_cache(&unrelated);
+    wrong_cache.SetBestBlock(block);
+
+    BOOST_CHECK(!CommitHybridChainstate(
+        db, wrong_cache, forward));
+
+    BOOST_CHECK(!db.HasPendingHybridTransition());
+    BOOST_CHECK(db.GetBestBlock() == parent);
+    BOOST_CHECK(!db.HaveCoin(outpoint));
+
+    // Reject a nested cache before creating a journal.
+    CCoinsViewCache nested(&cache);
+    nested.SetBestBlock(block);
+
+    BOOST_CHECK(!CommitHybridChainstate(
+        db, nested, forward));
+
+    BOOST_CHECK(!db.HasPendingHybridTransition());
+    BOOST_CHECK(db.GetBestBlock() == parent);
+
+    BOOST_REQUIRE(CommitHybridChainstate(
+        db, cache, forward, &catcher));
+
+    BOOST_CHECK(db.GetBestBlock() == block);
+    BOOST_CHECK(db.HaveCoin(outpoint));
+
+    HeightStakeSnapshot snapshot;
+    HeightBlockUndo stored_undo;
+
+    BOOST_REQUIRE(db.ReadStakeSnapshot(snapshot) ==
+                  HybridStorageReadResult::FOUND);
+
+    BOOST_REQUIRE(db.ReadStakeUndo(block, stored_undo) ==
+                  HybridStorageReadResult::FOUND);
+
+    HybridDBTransition rollback;
+
+    BOOST_REQUIRE(BuildHybridRollbackDBTransition(
+        params, block, parent, 50000,
+        snapshot, stored_undo, rollback));
+
+    CCoinsViewCache reverse(&catcher);
+
+    BOOST_REQUIRE(reverse.SpendCoin(outpoint));
+    reverse.SetBestBlock(parent);
+
+    // Unauthorized rollback must not change storage.
+    BOOST_CHECK(!reverse.FlushHybrid(rollback));
+    BOOST_CHECK(db.GetBestBlock() == block);
+    BOOST_CHECK(db.HaveCoin(outpoint));
+
+    // Commit staking and UTXO rollback atomically.
+    BOOST_REQUIRE(CommitHybridChainstate(
+        db, reverse, rollback, &catcher));
+
+    BOOST_CHECK(db.GetBestBlock() == parent);
+    BOOST_CHECK(!db.HaveCoin(outpoint));
+    BOOST_CHECK(!db.HasPendingHybridTransition());
+    BOOST_CHECK(db.GetHeadBlocks().empty());
+
+    HeightStakeSnapshot restored;
+    const auto result = db.ReadStakeSnapshot(restored);
+
+    BOOST_CHECK(result == HybridStorageReadResult::FOUND ||
+                result == HybridStorageReadResult::MISSING);
+
+    BOOST_CHECK(!restored.initialized);
+    BOOST_CHECK(restored.bonds.empty());
+    BOOST_CHECK(restored.claims.empty());
+
+    HeightBlockUndo removed;
+
+    BOOST_CHECK(db.ReadStakeUndo(block, removed) ==
+                HybridStorageReadResult::MISSING);
+}
+
+
+
+BOOST_AUTO_TEST_CASE(hybrid_database_preparation_roundtrip)
+{
+    using namespace Consensus::Hybrid;
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-preparation-test",
+         .cache_bytes = 1 << 23,
+         .memory_only = true}, {}};
+
+    CCoinsViewErrorCatcher catcher(&db);
+    CCoinsViewCache cache(&catcher);
+
+    uint256 parent;
+    uint256 genesis;
+    uint256 wrong;
+
+    parent.SetHex("600001");
+    genesis.SetHex("600002");
+    wrong.SetHex("600003");
+
+    cache.SetBestBlock(parent);
+    BOOST_REQUIRE(cache.Flush());
+
+    CBlock block;
+    block.hashPrevBlock = parent;
+
+    CMutableTransaction tx;
+    tx.vin.resize(1);
+    tx.vout.resize(1);
+    tx.vout[0].nValue = 0;
+
+    block.vtx.push_back(MakeTransactionRef(tx));
+
+    HybridDBTransition forward;
+
+    BOOST_CHECK(!PrepareHybridConnect(
+        db, params, block, genesis, 49999, forward));
+
+    BOOST_REQUIRE(PrepareHybridConnect(
+        db, params, block, genesis, 50000, forward));
+
+    BOOST_CHECK(forward.old_tip == parent);
+    BOOST_CHECK(forward.new_tip == block.GetHash());
+    BOOST_CHECK(forward.next.initialized);
+
+    BOOST_CHECK(db.GetBestBlock() == parent);
+    BOOST_CHECK(!db.HasPendingHybridTransition());
+
+    cache.SetBestBlock(block.GetHash());
+
+    BOOST_REQUIRE(CommitHybridChainstate(
+        db, cache, forward, &catcher));
+
+    HybridDBTransition rollback;
+
+    BOOST_CHECK(!PrepareHybridDisconnect(
+        db, params, wrong, parent, 50000, rollback));
+
+    BOOST_REQUIRE(PrepareHybridDisconnect(
+        db, params, block.GetHash(),
+        parent, 50000, rollback));
+
+    BOOST_CHECK(rollback.old_tip == block.GetHash());
+    BOOST_CHECK(rollback.new_tip == parent);
+    BOOST_CHECK(!rollback.next.initialized);
+
+    BOOST_CHECK(db.GetBestBlock() == block.GetHash());
+    BOOST_CHECK(!db.HasPendingHybridTransition());
+
+    cache.SetBestBlock(parent);
+
+    BOOST_REQUIRE(CommitHybridChainstate(
+        db, cache, rollback, &catcher));
+
+    BOOST_CHECK(db.GetBestBlock() == parent);
+    BOOST_CHECK(!db.HasPendingHybridTransition());
+    BOOST_CHECK(db.GetHeadBlocks().empty());
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_integrated_reward_security)
+{
+    using namespace Consensus::Hybrid;
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+    params.nSubsidyHalvingInterval = 500000;
+
+    HeightStakeSnapshot previous;
+
+    SubsidySplit split;
+    ValidatorPaymentPlan plan;
+
+    BOOST_CHECK(!BuildHybridRewardPlan(
+        params, 49999, previous, split, plan));
+
+    BOOST_REQUIRE(BuildHybridRewardPlan(
+        params, 50000, previous, split, plan));
+
+    BOOST_CHECK_EQUAL(split.pow, 32 * COIN);
+    BOOST_CHECK_EQUAL(split.pos, 32 * COIN);
+    BOOST_CHECK_EQUAL(split.total, 64 * COIN);
+
+    BOOST_CHECK(plan.valid);
+    BOOST_CHECK(plan.payments.empty());
+    BOOST_CHECK_EQUAL(plan.distributed, 0);
+    BOOST_CHECK_EQUAL(plan.undistributed, 32 * COIN);
+
+    CMutableTransaction tx;
+    tx.vin.resize(1);
+    tx.vout.resize(1);
+    tx.vout[0].scriptPubKey = CScript() << OP_TRUE;
+
+    tx.vout[0].nValue = 32 * COIN;
+
+    BOOST_CHECK(CheckHybridBlockRewards(
+        params, 50000, previous, CTransaction(tx), 0));
+
+    tx.vout[0].nValue = 64 * COIN;
+
+    BOOST_CHECK(!CheckHybridBlockRewards(
+        params, 50000, previous, CTransaction(tx), 0));
+
+    tx.vout[0].nValue = 33 * COIN;
+
+    BOOST_CHECK(CheckHybridBlockRewards(
+        params, 50000, previous,
+        CTransaction(tx), COIN));
+
+    BOOST_CHECK(!CheckHybridBlockRewards(
+        params, 50000, previous,
+        CTransaction(tx), 0));
+
+    BOOST_CHECK(!CheckHybridBlockRewards(
+        params, 50000, previous,
+        CTransaction(tx), -1));
+
+    BOOST_CHECK(!BuildHybridRewardPlan(
+        params, 50001, previous, split, plan));
+
+    const auto halved = ProposedSubsidySplit(
+        500000, 500000, 50000);
+
+    BOOST_CHECK_EQUAL(halved.pow, 16 * COIN);
+    BOOST_CHECK_EQUAL(halved.pos, 16 * COIN);
+    BOOST_CHECK_EQUAL(halved.total, 32 * COIN);
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_mining_snapshot_security)
+{
+    using namespace Consensus::Hybrid;
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+    params.nSubsidyHalvingInterval = 500000;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-mining-snapshot-test",
+         .cache_bytes = 1 << 23,
+         .memory_only = true}, {}};
+
+    CCoinsViewCache cache(&db);
+
+    uint256 parent;
+    uint256 block;
+    uint256 wrong;
+
+    parent.SetHex("607001");
+    block.SetHex("607002");
+    wrong.SetHex("607003");
+
+    cache.SetBestBlock(parent);
+    BOOST_REQUIRE(cache.Flush());
+
+    HeightStakeSnapshot snapshot;
+
+    BOOST_CHECK(!LoadHybridMiningSnapshot(
+        db, params, parent, 49999, snapshot));
+
+    BOOST_CHECK(!LoadHybridMiningSnapshot(
+        db, params, uint256{}, 50000, snapshot));
+
+    BOOST_REQUIRE(LoadHybridMiningSnapshot(
+        db, params, parent, 50000, snapshot));
+
+    BOOST_CHECK(!snapshot.initialized);
+
+    BOOST_CHECK(!LoadHybridMiningSnapshot(
+        db, params, parent, 50001, snapshot));
+
+    HeightStakeLedger ledger;
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, block, 50000, {}, undo));
+
+    HybridDBTransition forward;
+    forward.old_tip = parent;
+    forward.new_tip = block;
+    forward.next = ledger.Snapshot();
+    forward.added_undo.push_back(undo);
+
+    cache.SetBestBlock(block);
+
+    BOOST_REQUIRE(db.BeginStakeTransition(forward));
+
+    BOOST_CHECK(!LoadHybridMiningSnapshot(
+        db, params, block, 50001, snapshot));
+
+    BOOST_REQUIRE(cache.FlushHybrid(forward));
+
+    BOOST_REQUIRE(LoadHybridMiningSnapshot(
+        db, params, block, 50001, snapshot));
+
+    BOOST_CHECK(snapshot.initialized);
+    BOOST_CHECK(snapshot.tip == block);
+    BOOST_CHECK_EQUAL(snapshot.height, 50000);
+
+    BOOST_CHECK(!LoadHybridMiningSnapshot(
+        db, params, wrong, 50001, snapshot));
+
+    BOOST_CHECK(snapshot.tip == block);
+
+    SubsidySplit split;
+    ValidatorPaymentPlan plan;
+
+    BOOST_REQUIRE(BuildHybridRewardPlan(
+        params, 50001, snapshot, split, plan));
+
+    BOOST_CHECK_EQUAL(split.pow, 32 * COIN);
+    BOOST_CHECK_EQUAL(split.pos, 32 * COIN);
+    BOOST_CHECK(plan.valid);
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_active_validator_reward_security)
+{
+    using namespace Consensus::Hybrid;
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+    params.nSubsidyHalvingInterval = 500000;
+
+    HeightStakeLedger ledger;
+
+    uint256 first;
+    uint256 funding;
+
+    first.SetHex("615001");
+    funding.SetHex("615002");
+
+    const std::string validator =
+        "0000000000000000000000000000000000615003";
+
+    StakeEvent bond{};
+    bond.type = StakeEventType::BOND;
+    bond.validator = validator;
+    bond.outpoint = StakeOutpoint{funding, 0};
+    bond.committed = 1000 * COIN;
+
+    HeightBlockUndo undo;
+
+    BOOST_REQUIRE(ledger.Apply(
+        uint256{}, first, 50000, {bond}, undo));
+
+    BOOST_CHECK(ledger.IsLocked(bond.outpoint));
+
+    SubsidySplit split;
+    ValidatorPaymentPlan plan;
+
+    BOOST_REQUIRE(BuildHybridRewardPlan(
+        params, 50001, ledger.Snapshot(), split, plan));
+
+    BOOST_CHECK(plan.payments.empty());
+
+    uint256 tip = first;
+
+    const uint32_t eligible =
+        50000 + PROPOSED_MIN_CONFIRMATIONS;
+
+    for (uint32_t height = 50001;
+         height <= eligible;
+         ++height) {
+
+        uint256 next;
+        next.SetHex(std::to_string(height));
+
+        BOOST_REQUIRE(ledger.Apply(
+            tip, next, height, {}, undo));
+
+        tip = next;
+    }
+
+    BOOST_CHECK(ledger.IsBonded(validator));
+
+    const auto snapshot = ledger.Snapshot();
+    const int height = eligible + 1;
+
+    BOOST_REQUIRE(BuildHybridRewardPlan(
+        params, height, snapshot, split, plan));
+
+    BOOST_REQUIRE(plan.valid);
+    BOOST_REQUIRE_EQUAL(plan.payments.size(), 1);
+
+    BOOST_CHECK_EQUAL(split.pow, 32 * COIN);
+    BOOST_CHECK_EQUAL(split.pos, 32 * COIN);
+    BOOST_CHECK_EQUAL(plan.distributed, 32 * COIN);
+    BOOST_CHECK_EQUAL(plan.undistributed, 0);
+    BOOST_CHECK_EQUAL(plan.payments[0].amount, 32 * COIN);
+
+    CScript expected_script;
+
+    BOOST_REQUIRE(ValidatorPayoutScript(
+        validator, expected_script));
+
+    BOOST_CHECK(plan.payments[0].script == expected_script);
+
+    CMutableTransaction tx;
+
+    tx.vin.resize(1);
+    tx.vout.emplace_back(
+        32 * COIN, CScript() << OP_TRUE);
+
+    tx.vout.emplace_back(
+        plan.payments[0].amount,
+        plan.payments[0].script);
+
+    BOOST_CHECK(CheckHybridBlockRewards(
+        params, height, snapshot,
+        CTransaction(tx), 0));
+
+    // Reject an underpaid validator.
+    auto invalid = tx;
+    invalid.vout[1].nValue -= 1;
+
+    BOOST_CHECK(!CheckHybridBlockRewards(
+        params, height, snapshot,
+        CTransaction(invalid), 0));
+
+    // Reject an overpaid validator.
+    invalid = tx;
+    invalid.vout[1].nValue += 1;
+
+    BOOST_CHECK(!CheckHybridBlockRewards(
+        params, height, snapshot,
+        CTransaction(invalid), 0));
+
+    // Reject missing validator payment.
+    invalid = tx;
+    invalid.vout.pop_back();
+
+    BOOST_CHECK(!CheckHybridBlockRewards(
+        params, height, snapshot,
+        CTransaction(invalid), 0));
+
+    // Reject redirecting the validator reward.
+    invalid = tx;
+    invalid.vout[1].scriptPubKey =
+        CScript() << OP_FALSE;
+
+    BOOST_CHECK(!CheckHybridBlockRewards(
+        params, height, snapshot,
+        CTransaction(invalid), 0));
+
+    // Reject duplicate validator payments.
+    invalid = tx;
+    invalid.vout.push_back(tx.vout[1]);
+
+    BOOST_CHECK(!CheckHybridBlockRewards(
+        params, height, snapshot,
+        CTransaction(invalid), 0));
+
+    // Reject excess miner subsidy.
+    invalid = tx;
+    invalid.vout[0].nValue += 1;
+
+    BOOST_CHECK(!CheckHybridBlockRewards(
+        params, height, snapshot,
+        CTransaction(invalid), 0));
+
+    // Permit legitimate transaction fees.
+    auto with_fees = tx;
+    with_fees.vout[0].nValue += COIN;
+
+    BOOST_CHECK(CheckHybridBlockRewards(
+        params, height, snapshot,
+        CTransaction(with_fees), COIN));
+}
+
+
+BOOST_FIXTURE_TEST_CASE(
+    hybrid_signed_staking_integration, BasicTestingSetup)
+{
+    using namespace Consensus::Hybrid;
+
+    Consensus::Params params{};
+    params.nHybridActivationHeight = 50000;
+    params.nSubsidyHalvingInterval = 500000;
+
+    CCoinsViewDB db{
+        {.path = "hybrid-signed-staking-test",
+         .cache_bytes = 1 << 23,
+         .memory_only = true}, {}};
+
+    CCoinsViewCache view(&db);
+
+    uint256 parent;
+    uint256 genesis;
+    uint256 funding;
+    uint256 fee_funding;
+    uint256 nonce;
+
+    parent.SetHex("618001");
+    genesis.SetHex("618002");
+    funding.SetHex("618003");
+    fee_funding.SetHex("618004");
+    nonce.SetHex("618005");
+
+    CKey owner;
+    owner.MakeNewKey(true);
+
+    const CPubKey pub = owner.GetPubKey();
+    const uint160 keyhash = Hash160(pub);
+
+    const CScript collateral_script =
+        CScript() << OP_0 <<
+        std::vector<unsigned char>(
+            keyhash.begin(), keyhash.end());
+
+    const CAmount collateral = 1000 * COIN;
+
+    const COutPoint stake_outpoint{
+        Txid::FromUint256(funding), 0};
+
+    view.AddCoin(
+        stake_outpoint,
+        Coin(CTxOut(collateral, collateral_script),
+             49000, false),
+        false);
+
+    const COutPoint fee_outpoint{
+        Txid::FromUint256(fee_funding), 0};
+
+    view.AddCoin(
+        fee_outpoint,
+        Coin(CTxOut(COIN, CScript() << OP_TRUE),
+             49000, false),
+        false);
+
+    view.SetBestBlock(parent);
+
+    StakeEnvelope intent;
+    intent.intent = StakeIntent::BOND;
+    intent.outpoint = StakeOutpoint{funding, 0};
+    intent.validator_id = keyhash;
+
+    CMutableTransaction registration;
+
+    registration.vin.emplace_back(fee_outpoint);
+
+    registration.vout.emplace_back(
+        COIN - 10000, collateral_script);
+
+    registration.vout.emplace_back(
+        0, EncodeStakeEnvelope(intent));
+
+    StakeProofCarrier proof;
+    proof.owner = pub;
+    proof.nonce = nonce;
+
+    const auto digest = BondTransactionDigest(
+        CTransaction(registration),
+        intent, pub, genesis, nonce,
+        collateral, 50000);
+
+    BOOST_REQUIRE(owner.Sign(
+        digest, proof.signature));
+
+    const auto carrier = EncodeStakeProofCarrier(proof);
+
+    BOOST_REQUIRE(!carrier.empty());
+
+    registration.vout.emplace_back(0, carrier);
+
+    std::string policy_reason;
+
+    BOOST_CHECK(!IsStandardTx(
+        CTransaction(registration), 83U, true,
+        CFeeRate(3000), policy_reason));
+
+    BOOST_CHECK(IsStandardTx(
+        CTransaction(registration), 83U, true,
+        CFeeRate(3000), policy_reason, true));
+
+    auto extra_data = registration;
+    extra_data.vout.emplace_back(
+        0, CScript() << OP_RETURN << OP_1);
+
+    BOOST_CHECK(!IsStandardTx(
+        CTransaction(extra_data), 83U, true,
+        CFeeRate(3000), policy_reason, true));
+
+
+    BOOST_REQUIRE(PreflightEmbeddedBondTransaction(
+        CTransaction(registration),
+        view, genesis, 49999, 50000));
+
+    // Reject a modified registration transaction.
+    auto modified = registration;
+    modified.vout[0].nValue -= 1;
+
+    BOOST_CHECK(!PreflightEmbeddedBondTransaction(
+        CTransaction(modified),
+        view, genesis, 49999, 50000));
+
+    // Reject a registration replay at another height.
+    BOOST_CHECK(!PreflightEmbeddedBondTransaction(
+        CTransaction(registration),
+        view, genesis, 50000, 50001));
+
+    CBlock block;
+    block.hashPrevBlock = parent;
+
+    CMutableTransaction coinbase;
+    coinbase.vin.resize(1);
+    coinbase.vout.emplace_back(
+        32 * COIN, CScript() << OP_TRUE);
+
+    block.vtx.push_back(MakeTransactionRef(coinbase));
+    block.vtx.push_back(MakeTransactionRef(registration));
+
+    HeightStakeSnapshot previous;
+    HybridDBTransition transition;
+
+    BOOST_REQUIRE(BuildAuthenticatedBlockDBTransition(
+        params, block, view, genesis,
+        49999, 50000, previous, transition));
+
+    BOOST_REQUIRE_EQUAL(transition.next.bonds.size(), 1);
+    BOOST_REQUIRE_EQUAL(transition.next.claims.size(), 1);
+
+    HeightStakeLedger ledger;
+
+    BOOST_REQUIRE(ledger.Restore(transition.next));
+    BOOST_CHECK(ledger.IsLocked(intent.outpoint));
+
+    // Attempt unauthorized collateral spending.
+    view.SetBestBlock(block.GetHash());
+
+    CBlock spending_block;
+    spending_block.hashPrevBlock = block.GetHash();
+
+    CMutableTransaction spending;
+    spending.vin.emplace_back(stake_outpoint);
+    spending.vout.emplace_back(
+        collateral - 10000,
+        CScript() << OP_TRUE);
+
+    spending_block.vtx.push_back(
+        MakeTransactionRef(coinbase));
+
+    spending_block.vtx.push_back(
+        MakeTransactionRef(spending));
+
+    BOOST_CHECK(!CheckBlockStakeAuthorization(
+        spending_block, view, ledger,
+        genesis, 50000, 50001));
+
+    uint256 tip = block.GetHash();
+    HeightBlockUndo undo;
+
+    const uint32_t eligible =
+        50000 + PROPOSED_MIN_CONFIRMATIONS;
+
+    for (uint32_t height = 50001;
+         height <= eligible;
+         ++height) {
+
+        uint256 next;
+        next.SetHex(std::to_string(height));
+
+        BOOST_REQUIRE(ledger.Apply(
+            tip, next, height, {}, undo));
+
+        tip = next;
+    }
+
+    BOOST_CHECK(ledger.IsBonded(keyhash.GetHex()));
+
+    SubsidySplit split;
+    ValidatorPaymentPlan plan;
+
+    BOOST_REQUIRE(BuildHybridRewardPlan(
+        params, eligible + 1,
+        ledger.Snapshot(), split, plan));
+
+    BOOST_REQUIRE_EQUAL(plan.payments.size(), 1);
+    BOOST_CHECK_EQUAL(plan.distributed, 32 * COIN);
+    BOOST_CHECK_EQUAL(plan.payments[0].amount, 32 * COIN);
+
+    // Validator payments must return to the collateral owner.
+    BOOST_CHECK(plan.payments[0].script == collateral_script);
+
+    coinbase.vout.emplace_back(
+        plan.payments[0].amount,
+        plan.payments[0].script);
+
+    BOOST_CHECK(CheckHybridBlockRewards(
+        params, eligible + 1,
+        ledger.Snapshot(),
+        CTransaction(coinbase), 0));
 }
 
 BOOST_AUTO_TEST_CASE(hybrid_cache_flush_security)
@@ -8797,8 +9800,38 @@ BOOST_AUTO_TEST_CASE(hybrid_cache_flush_security)
     BOOST_CHECK(!nested.FlushHybrid(transition));
     BOOST_CHECK(db.HasPendingHybridTransition());
 
+    // Exercise the production-style child-to-parent
+    // cache handoff before the atomic database commit.
+    uint256 nested_funding;
+    nested_funding.SetHex("588001");
+
+    const COutPoint nested_outpoint{
+        Txid::FromUint256(nested_funding), 0};
+
+    nested.AddCoin(
+        nested_outpoint,
+        Coin(CTxOut(64 * COIN, CScript() << OP_TRUE),
+             50000, false),
+        false);
+
+    BOOST_CHECK(nested.HaveCoin(nested_outpoint));
+    BOOST_CHECK(!db.HaveCoin(nested_outpoint));
+
+    BOOST_REQUIRE(nested.Flush());
+
+    BOOST_CHECK(cache.HaveCoin(nested_outpoint));
+    BOOST_CHECK(!db.HaveCoin(nested_outpoint));
+    BOOST_CHECK(db.HasPendingHybridTransition());
+
     // Complete the authorized atomic write.
     BOOST_REQUIRE(cache.FlushHybrid(transition));
+
+    Coin nested_stored;
+    BOOST_REQUIRE(db.GetCoin(
+        nested_outpoint, nested_stored));
+
+    BOOST_CHECK_EQUAL(
+        nested_stored.out.nValue, 64 * COIN);
 
     BOOST_CHECK(!db.HasPendingHybridTransition());
     BOOST_CHECK(db.GetHeadBlocks().empty());

@@ -41,7 +41,7 @@ BOOST_AUTO_TEST_CASE(get_next_work_pow_limit)
     pindexLast.nHeight = 2015;
     pindexLast.nTime = 1233061996;  // Block #2015
     pindexLast.nBits = 0x1d00ffff;
-    unsigned int expected_nbits = 0x1d00ffffU;
+    unsigned int expected_nbits = 0x1d01b304U;
     BOOST_CHECK_EQUAL(CalculateNextWorkRequired(&pindexLast, nLastRetargetTime, chainParams->GetConsensus()), expected_nbits);
     BOOST_CHECK(PermittedDifficultyTransition(chainParams->GetConsensus(), pindexLast.nHeight+1, pindexLast.nBits, expected_nbits));
 }
@@ -179,7 +179,77 @@ void sanity_check_chainparams(const ArgsManager& args, ChainType chain_type)
     if (!consensus.fPowNoRetargeting) {
         arith_uint256 targ_max{UintToArith256(uint256S("0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"))};
         targ_max /= consensus.nPowTargetTimespan*4;
-        BOOST_CHECK(UintToArith256(consensus.powLimit) < targ_max);
+        const auto limit = UintToArith256(consensus.powLimit);
+
+        if (limit >= targ_max) {
+            // Cool Coin uses a high difficulty limit.
+            // Preserve historical arithmetic before activation.
+            BOOST_CHECK_EQUAL(
+                limit.GetCompact(), 0x207fffffU);
+
+            Consensus::Params corrected = consensus;
+            corrected.nHybridActivationHeight = 50000;
+
+            CBlockIndex last;
+            last.nHeight = 50399;
+            last.nTime = 2000000000;
+            last.nBits = limit.GetCompact();
+
+            const int64_t now = last.GetBlockTime();
+            const int64_t span = corrected.nPowTargetTimespan;
+
+            arith_uint256 quarter;
+            quarter.SetCompact(last.nBits);
+            quarter /= 4;
+
+            BOOST_CHECK_EQUAL(
+                CalculateNextWorkRequired(
+                    &last, now - span, corrected),
+                last.nBits);
+
+            BOOST_CHECK_EQUAL(
+                CalculateNextWorkRequired(
+                    &last, now - 4 * span, corrected),
+                last.nBits);
+
+            BOOST_CHECK_EQUAL(
+                CalculateNextWorkRequired(
+                    &last, now - span / 4, corrected),
+                quarter.GetCompact());
+
+            if (consensus.signet_blocks) {
+                last.nHeight = 2015;
+
+                BOOST_CHECK_EQUAL(
+                    CalculateNextWorkRequired(
+                        &last, now - span, consensus),
+                    last.nBits);
+
+                BOOST_CHECK_EQUAL(
+                    CalculateNextWorkRequired(
+                        &last, now - 4 * span, consensus),
+                    last.nBits);
+
+                BOOST_CHECK_EQUAL(
+                    CalculateNextWorkRequired(
+                        &last, now - span / 4, consensus),
+                    quarter.GetCompact());
+            } else {
+                last.nHeight = 48383;
+
+                arith_uint256 legacy;
+                legacy.SetCompact(last.nBits);
+                legacy *= span;
+                legacy /= span;
+
+                BOOST_CHECK_EQUAL(
+                    CalculateNextWorkRequired(
+                        &last, now - span, consensus),
+                    legacy.GetCompact());
+            }
+        } else {
+            BOOST_CHECK(limit < targ_max);
+        }
     }
 }
 
@@ -201,6 +271,67 @@ BOOST_AUTO_TEST_CASE(ChainParams_TESTNET_sanity)
 BOOST_AUTO_TEST_CASE(ChainParams_SIGNET_sanity)
 {
     sanity_check_chainparams(*m_node.args, ChainType::SIGNET);
+}
+
+
+BOOST_AUTO_TEST_CASE(hybrid_pow_overflow_security)
+{
+    Consensus::Params params{};
+    params.powLimit = uint256S(
+        "7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
+    params.nPowTargetTimespan = 1209600;
+    params.nPowTargetSpacing = 600;
+    params.fPowNoRetargeting = false;
+    params.fPowAllowMinDifficultyBlocks = false;
+    params.nHybridActivationHeight = 50000;
+
+    CBlockIndex last;
+    last.nHeight = 49999;
+    last.nTime = 2000000000;
+    last.nBits = 0x207fffff;
+
+    const int64_t now = last.GetBlockTime();
+    const int64_t span = params.nPowTargetTimespan;
+
+    // Unchanged elapsed time must preserve the target.
+    BOOST_CHECK_EQUAL(
+        CalculateNextWorkRequired(&last, now - span, params),
+        last.nBits);
+
+    // Maximum elapsed time must respect the difficulty limit.
+    BOOST_CHECK_EQUAL(
+        CalculateNextWorkRequired(&last, now - 4 * span, params),
+        last.nBits);
+
+    // Minimum elapsed time must increase difficulty correctly.
+    arith_uint256 quarter;
+    quarter.SetCompact(last.nBits);
+    quarter /= 4;
+
+    BOOST_CHECK_EQUAL(
+        CalculateNextWorkRequired(&last, now - span / 4, params),
+        quarter.GetCompact());
+
+    // Header synchronization must accept valid corrected targets.
+    const int boundary = 50400;
+
+    BOOST_CHECK(PermittedDifficultyTransition(
+        params, boundary, last.nBits, last.nBits));
+
+    BOOST_CHECK(PermittedDifficultyTransition(
+        params, boundary, last.nBits, quarter.GetCompact()));
+
+    // Historical arithmetic must remain unchanged.
+    last.nHeight = 49998;
+
+    arith_uint256 legacy;
+    legacy.SetCompact(last.nBits);
+    legacy *= span;
+    legacy /= span;
+
+    BOOST_CHECK_EQUAL(
+        CalculateNextWorkRequired(&last, now - span, params),
+        legacy.GetCompact());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

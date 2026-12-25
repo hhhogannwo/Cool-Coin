@@ -4722,8 +4722,17 @@ void PeerManagerImpl::ProcessMessage(CNode& pfrom, const std::string& msg_type, 
         const CBlockIndex* prev_block{WITH_LOCK(m_chainman.GetMutex(), return m_chainman.m_blockman.LookupBlockIndex(pblock->hashPrevBlock))};
 
         // Check for possible mutation if it connects to something we know so we can check for DEPLOYMENT_SEGWIT being active
-        if (prev_block && IsBlockMutated(/*block=*/*pblock,
-                           /*check_witness_root=*/DeploymentActiveAfter(prev_block, m_chainman, Consensus::DEPLOYMENT_SEGWIT))) {
+        const bool enforce_coolcoin_witness =
+            prev_block && (prev_block->nHeight + 1 >= 22045);
+
+        const bool check_coolcoin_witness_root =
+            enforce_coolcoin_witness &&
+            DeploymentActiveAfter(prev_block, m_chainman, Consensus::DEPLOYMENT_SEGWIT);
+
+        if (prev_block && IsBlockMutated(
+                *pblock,
+                check_coolcoin_witness_root,
+                enforce_coolcoin_witness)) {
             LogDebug(BCLog::NET, "Received mutated block from peer=%d\n", peer->m_id);
             Misbehaving(*peer, 100, "mutated block");
             WITH_LOCK(cs_main, RemoveBlockRequest(pblock->GetHash(), peer->m_id));

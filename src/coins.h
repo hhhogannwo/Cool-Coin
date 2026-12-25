@@ -260,6 +260,13 @@ public:
      */
     CCoinsViewCache(const CCoinsViewCache &) = delete;
 
+    // Verify the cache directly references the intended view.
+    bool HasDirectBackingView(const CCoinsView& view) const
+    {
+        return base == &view;
+    }
+
+
     // Standard CCoinsView methods
     bool GetCoin(const COutPoint &outpoint, Coin &coin) const override;
     bool HaveCoin(const COutPoint &outpoint) const override;
@@ -390,6 +397,13 @@ const Coin& AccessByTxid(const CCoinsViewCache& cache, const Txid& txid);
 class CCoinsViewErrorCatcher final : public CCoinsViewBacked
 {
 public:
+
+    bool HasDirectDatabase(const CCoinsView& view) const
+    {
+        return base == &view;
+    }
+
+
     explicit CCoinsViewErrorCatcher(CCoinsView* view) : CCoinsViewBacked(view) {}
 
     bool BatchWriteHybrid(
