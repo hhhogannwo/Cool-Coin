@@ -1,0 +1,12 @@
+CoolWallet v27.3.3 — miner redistribution notices
+Prepared 2026-12-26. Intended for the separately staged licensed candidate, NOT the original RC2 binary archive.
+
+CKPool 1.1.1 — Con Kolivas and other contributors; see licenses/ckpool/AUTHORS and individual source files. Core files specify GNU GPL version 3 or later. Full text: licenses/ckpool/COPYING. Preserve bundled source notices including the Intel SHA256 implementation's open software license. Source: sources/ckpool-1.1.1-e700ca0be486.tar.gz.
+
+CPUminer 2.5.1 (minerd) — Jeff Garzik, ArtForz, pooler and other contributors; see licenses/cpuminer/AUTHORS and source file notices. Core source headers allow GNU GPL version 2 or later, and upstream includes GPLv2 COPYING. Bundled Jansson notices remain in the source archive. Source: sources/cpuminer-2.5.1-8da0556cec32.tar.gz. This source corresponds to the NEW build only.
+
+Both tools are independently executable programs. Their licenses and upstream rights remain intact. No warranty is provided by these upstream licenses. All original notices are preserved. Source archives are supplied without charge alongside the corresponding binary distribution; keep them accessible and retain all license texts. Do not impose further restrictions on recipients' GPL rights.
+
+BUILD: On a compatible Ubuntu x86-64 system install build-essential, yasm, autoconf, automake, libtool, pkg-config, libzmq3-dev, libcurl4-openssl-dev and libjansson-dev (or compatible distro packages). Run BUILD-MINERS.sh as an ordinary user. Toolchain/library versions and build dates can change output hashes. See README files and the source manifest. No modifications to tracked miner code are claimed; local configuration with secrets is deliberately NOT distributed. The wallet launcher supplies runtime configuration separately. Shared libraries are system-provided; do not bundle extra libraries without separately reviewing their notices.
+
+The wallet's existing COPYING is separate. This document covers miner components, not an independent audit of every wallet dependency or a guarantee of legal compliance.
