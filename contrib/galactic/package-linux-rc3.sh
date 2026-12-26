@@ -8,6 +8,12 @@ out="$(realpath -m "${3:?Output folder required}")"
 root="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 commit="$(git -C "$root" rev-parse HEAD)"
 test -z "$(git -C "$root" status --porcelain --untracked-files=no)"
+materials="$root/contrib/galactic/miner-release-materials"
+git -C "$root" ls-files --error-unmatch contrib/galactic/miner-release-materials/sources/ckpool-1.1.1-e700ca0be486.tar.gz contrib/galactic/miner-release-materials/sources/cpuminer-2.5.1-8da0556cec32.tar.gz >/dev/null
+printf '%s  %s\n' 659ed2e39a6de14f2971f8c2bd3d666e11e92e421571a2d4b7b81a75c00be33d "$materials/sources/ckpool-1.1.1-e700ca0be486.tar.gz" | sha256sum -c -
+printf '%s  %s\n' 88f855cfc8c4f6f55f7f1aa1522e27606be0a57060ffb319c9f9f7e05cf7a711 "$materials/sources/cpuminer-2.5.1-8da0556cec32.tar.gz" | sha256sum -c -
+printf '%s  %s\n' 2163bbd8bed9dfe58186f9144e91fe67dc5eea18cbf9c40bece146c0d99ba0b9 "$gui" | sha256sum -c -
+
 printf '%s  %s\n' 46d41e1570a7b2949b76b32b12079d783e66409ac470ddd537e0bcd00ae69ecc "$rc2" | sha256sum -c -
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
