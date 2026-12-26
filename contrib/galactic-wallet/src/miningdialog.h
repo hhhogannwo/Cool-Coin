@@ -70,6 +70,9 @@ private:
     QProcess* poolMinerProcess_{nullptr};
 
     QMap<int, double> poolThreadRates_;
+    QMap<int, double> soloThreadRates_;
+    QString soloMinerOutputBuffer_;
+    QString poolMinerOutputBuffer_;
 
     bool ckpoolStartedByWallet_{false};
 };

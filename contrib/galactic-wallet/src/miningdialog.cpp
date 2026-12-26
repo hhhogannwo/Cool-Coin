@@ -75,7 +75,19 @@ void MiningDialog::processMinerStatistics(const QString& output, bool solo)
     QLabel* shares = solo ? soloShares_ : poolShares_;
 
 
-    if (!solo) {
+    QString& buffered = solo ? soloMinerOutputBuffer_ : poolMinerOutputBuffer_;
+    QMap<int, double>& threadRates = solo ? soloThreadRates_ : poolThreadRates_;
+    buffered += output;
+    buffered.replace(QChar('\r'), QChar('\n'));
+    const int lastNewline = buffered.lastIndexOf(QChar('\n'));
+    if (lastNewline < 0) {
+        if (buffered.size() > 65536) buffered.clear();
+        return;
+    }
+    const QString complete = buffered.left(lastNewline + 1);
+    buffered.remove(0, lastNewline + 1);
+
+    {
         static const QRegularExpression threadRate(
             QStringLiteral(
                 R"(thread\s+(\d+):\s*\d+\s+hashes,\s*([\d.]+)\s*([kMGT]?)hash/s)"
@@ -83,7 +95,7 @@ void MiningDialog::processMinerStatistics(const QString& output, bool solo)
             QRegularExpression::CaseInsensitiveOption
         );
 
-        auto rates = threadRate.globalMatch(output);
+        auto rates = threadRate.globalMatch(complete);
         bool updated = false;
 
         while (rates.hasNext()) {
@@ -97,17 +109,17 @@ void MiningDialog::processMinerStatistics(const QString& output, bool solo)
             else if (unit == "t") speed *= 1000000.0;
             else if (unit.isEmpty()) speed /= 1000000.0;
 
-            poolThreadRates_[match.captured(1).toInt()] = speed;
+            threadRates[match.captured(1).toInt()] = speed;
             updated = true;
         }
 
         if (updated) {
             double total = 0.0;
 
-            for (double rate : poolThreadRates_)
+            for (double rate : threadRates)
                 total += rate;
 
-            poolHashrate_->setText(
+            hashrate->setText(
                 QStringLiteral("Hashrate: %1 MH/s")
                     .arg(total, 0, 'f', 3)
             );
@@ -124,7 +136,7 @@ void MiningDialog::processMinerStatistics(const QString& output, bool solo)
     );
 
     QRegularExpressionMatchIterator matches =
-        summary.globalMatch(output);
+        summary.globalMatch(complete);
 
     while (matches.hasNext()) {
         const QRegularExpressionMatch match = matches.next();
@@ -158,6 +170,8 @@ void MiningDialog::resetMinerStatistics(bool solo)
     QLabel* hashrate = solo ? soloHashrate_ : poolHashrate_;
     QLabel* shares = solo ? soloShares_ : poolShares_;
 
+    (solo ? soloThreadRates_ : poolThreadRates_).clear();
+    (solo ? soloMinerOutputBuffer_ : poolMinerOutputBuffer_).clear();
     hashrate->setText(QStringLiteral("Hashrate: 0 H/s"));
     shares->setText(QStringLiteral("Accepted shares: 0"));
 }
@@ -523,28 +537,7 @@ MiningDialog::MiningDialog(QWidget* parent)
                         .arg(output)
                 );
 
-                static const QRegularExpression ckStats(
-                    QStringLiteral(
-                        R"(([\d.]+)\s*([kMGT]?H/s)\s+[\d.]+\s+SPS\s+\d+\s+users\s+\d+\s+workers\s+(\d+)\s+shares)"
-                    )
-                );
-
-                auto matches = ckStats.globalMatch(output);
-
-                while (matches.hasNext()) {
-                    const auto match = matches.next();
-
-                    soloHashrate_->setText(
-                        QStringLiteral("Hashrate: %1 %2")
-                            .arg(match.captured(1),
-                                 match.captured(2))
-                    );
-
-                    soloShares_->setText(
-                        QStringLiteral("Accepted shares: %1")
-                            .arg(match.captured(3))
-                    );
-                }
+                // CKPool aggregate statistics are not the local CPU miner rate.
 
             }
         }
@@ -558,7 +551,7 @@ MiningDialog::MiningDialog(QWidget* parent)
             const QString output =
                 QString::fromUtf8(
                     soloMinerProcess_->readAllStandardOutput()
-                ).trimmed();
+                );
 
             if (!output.isEmpty()) {
                 appendLog(
@@ -578,7 +571,7 @@ MiningDialog::MiningDialog(QWidget* parent)
             const QString output =
                 QString::fromUtf8(
                     poolMinerProcess_->readAllStandardOutput()
-                ).trimmed();
+                );
 
             if (!output.isEmpty()) {
                 appendLog(
@@ -1095,6 +1088,8 @@ void MiningDialog::startSoloMining()
             .arg(SOLO_ENDPOINT)
     );
 
+    resetMinerStatistics(true);
+
     soloMinerProcess_->setWorkingDirectory(
         QFileInfo(miner).absolutePath()
     );
@@ -1165,6 +1160,7 @@ void MiningDialog::stopSoloMining()
     );
 
     stopWalletCkpool();
+    resetMinerStatistics(true);
 
     if (soloStatus_) {
         soloStatus_->setText(
