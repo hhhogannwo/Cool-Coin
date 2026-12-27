@@ -63,6 +63,10 @@ if errorlevel 1 (
   )
 )
 
+set "COOLCOIN_CLI=%CLI%"
+set "COOLCOIN_DATADIR=%DATA%"
+set "COOLCOIN_CONF=%CONF%"
+set "COOLCOIN_WALLET=coolwallet"
 echo Starting CoolWallet...
 start "" "%GUI%"
 

@@ -26,3 +26,8 @@ WINDOWS NOTICE
 --------------
 Unsigned cryptocurrency software may trigger Microsoft Defender or SmartScreen.
 Verify the SHA-256 checksum before running it.
+
+RC3 WINDOWS TEST BUILD
+Independent security and Windows compatibility tests are pending.
+Native pool mining is experimental. Local CKPool solo mining is not yet supported.
+Do not use production wallet funds with this build.

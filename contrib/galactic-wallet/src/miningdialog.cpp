@@ -647,6 +647,10 @@ QString MiningDialog::findMinerExecutable() const
         QCoreApplication::applicationDirPath();
 
     QStringList candidates{
+#ifdef Q_OS_WIN
+        appDir + QStringLiteral("/bin/minerd.exe"),
+        appDir + QStringLiteral("/minerd.exe"),
+#endif
         appDir + QStringLiteral("/minerd"),
         appDir + QStringLiteral("/bin/minerd"),
         appDir + QStringLiteral("/../bin/minerd"),
