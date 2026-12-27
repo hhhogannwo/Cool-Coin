@@ -1,0 +1,147 @@
+name: Test exact RC3 Windows package
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - test/v27.3.3-rc3-windows-runtime
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  windows-runtime:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - name: Download verified build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: CoolWallet-Windows-x86_64
+          run-id: '52051951570'
+          github-token: ${{ github.token }}
+          path: package
+      - name: Download build checksum
+        uses: actions/download-artifact@v4
+        with:
+          name: CoolWallet-Windows-SHA256
+          run-id: '52051951570'
+          github-token: ${{ github.token }}
+          path: checksum
+      - name: Verify and unpack exact archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = (Get-Item package/CoolWallet-Windows-x86_64.zip).FullName
+          $expected = ((Get-Content checksum/SHA256SUMS-Windows.txt -Raw).Trim() -split '\s+')[0]
+          $actual = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($expected -notmatch '^[0-9a-fA-F]{64}$' -or $actual -ne $expected) {
+            throw 'Windows archive checksum mismatch'
+          }
+          Write-Host "PASS: SHA256 $actual"
+          Expand-Archive -LiteralPath $zip -DestinationPath unpacked
+      - name: Native Windows node, wallet, GUI and miner launch tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = (Get-Item unpacked/CoolWallet-Windows-x86_64).FullName
+          $daemon = Join-Path $root 'bin/coolcoind.exe'
+          $cli = Join-Path $root 'bin/coolcoin-cli.exe'
+          $miner = Join-Path $root 'bin/minerd.exe'
+          $gui = Join-Path $root 'CoolWallet.exe'
+          $logs = Join-Path $env:RUNNER_TEMP 'coolwallet-runtime-logs'
+          $data = Join-Path $env:RUNNER_TEMP 'coolwallet-isolated-regtest'
+          New-Item -ItemType Directory -Path $logs,$data | Out-Null
+          $conf = Join-Path $data 'coolcoin.conf'
+          @'
+          regtest=1
+          server=1
+          [regtest]
+          rpcport=16463
+          port=16464
+          rpcbind=127.0.0.1
+          rpcallowip=127.0.0.1
+          listen=0
+          connect=0
+          dnsseed=0
+          fallbackfee=0.0001
+          '@ | Set-Content -LiteralPath $conf -Encoding ascii
+
+          # No MSYS2, Qt SDK or build-tool DLLs on the runtime PATH.
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          foreach ($binary in @($daemon,$cli,$miner)) {
+            & $binary --version
+            if ($LASTEXITCODE -ne 0) { throw "Version check failed: $binary" }
+          }
+
+          $base = @("-datadir=$data", "-conf=$conf", '-regtest')
+          function Invoke-CoolCli {
+            $result = & $cli @base @args
+            if ($LASTEXITCODE -ne 0) { throw "CoolCoin RPC failed: $($args[0])" }
+            return $result
+          }
+          $node = $null
+          $window = $null
+          $bench = $null
+          try {
+            $node = Start-Process -FilePath $daemon -ArgumentList @(
+              "-datadir=`"$data`"", "-conf=`"$conf`"", '-regtest'
+            ) -WorkingDirectory $root -PassThru -RedirectStandardOutput "$logs/node-stdout.txt" -RedirectStandardError "$logs/node-stderr.txt"
+            $info = Invoke-CoolCli -rpcwait '-rpcwaittimeout=60' getblockchaininfo | ConvertFrom-Json
+            if ($info.chain -ne 'regtest') { throw 'Refusing non-regtest node' }
+            Write-Host 'PASS: packaged daemon starts on isolated regtest'
+
+            Invoke-CoolCli createwallet rc3_runtime | Out-Host
+            $addr = (Invoke-CoolCli '-rpcwallet=rc3_runtime' getnewaddress).Trim()
+            Invoke-CoolCli generatetoaddress 101 $addr | Out-Null
+            $balance = Invoke-CoolCli '-rpcwallet=rc3_runtime' getbalances | ConvertFrom-Json
+            if ([decimal]$balance.mine.trusted -lt 64) { throw 'Incorrect matured reward' }
+            $destination = (Invoke-CoolCli '-rpcwallet=rc3_runtime' getnewaddress).Trim()
+            $txid = (Invoke-CoolCli '-rpcwallet=rc3_runtime' sendtoaddress $destination 1).Trim()
+            Invoke-CoolCli generatetoaddress 1 $addr | Out-Null
+            $tx = Invoke-CoolCli '-rpcwallet=rc3_runtime' gettransaction $txid | ConvertFrom-Json
+            if ($tx.confirmations -lt 1) { throw 'Regtest transaction not confirmed' }
+            Write-Host 'PASS: wallet creation, 64 COOL matured reward, send and confirmation'
+
+            $env:COOLCOIN_CLI = $cli
+            $env:COOLCOIN_DATADIR = $data
+            $env:COOLCOIN_CONF = $conf
+            $env:COOLCOIN_WALLET = 'rc3_runtime'
+            $env:QT_QPA_PLATFORM = 'windows'
+            $env:QT_PLUGIN_PATH = ''
+            $window = Start-Process -FilePath $gui -WorkingDirectory $root -PassThru -RedirectStandardOutput "$logs/gui-stdout.txt" -RedirectStandardError "$logs/gui-stderr.txt"
+            Start-Sleep -Seconds 15
+            $window.Refresh()
+            if ($window.HasExited) { throw "GUI exited during launch: $($window.ExitCode)" }
+            Write-Host 'PASS: packaged Qt GUI remains running on native Windows'
+            if ($window.MainWindowHandle -eq 0) {
+              Write-Host 'NOTICE: CI session did not expose a window handle; visual interaction remains untested'
+            }
+
+            $bench = Start-Process -FilePath $miner -ArgumentList @('-a','sha256d','--benchmark','-t','1') -WorkingDirectory $root -PassThru -RedirectStandardOutput "$logs/miner-stdout.txt" -RedirectStandardError "$logs/miner-stderr.txt"
+            Start-Sleep -Seconds 20
+            $bench.Refresh()
+            if ($bench.HasExited) { throw "Miner exited during benchmark: $($bench.ExitCode)" }
+            Stop-Process -Id $bench.Id -ErrorAction SilentlyContinue
+            $bench.WaitForExit()
+            $minerLogs = (Get-Content "$logs/miner-stdout.txt","$logs/miner-stderr.txt" -Raw) -join "`n"
+            if ($minerLogs -notmatch '(?i)(?:khash/s|hash/s|[kmg]h/s)') {
+              throw 'Miner did not report a hashrate during the offline benchmark'
+            }
+            Write-Host 'PASS: native SHA-256d CPU mining benchmark reports hashrate'
+          } finally {
+            if ($bench -and -not $bench.HasExited) { Stop-Process -Id $bench.Id -ErrorAction SilentlyContinue }
+            if ($window -and -not $window.HasExited) { Stop-Process -Id $window.Id -ErrorAction SilentlyContinue }
+            if ($node -and -not $node.HasExited) {
+              & $cli @base stop | Out-Null
+              if (-not $node.WaitForExit(15000)) { Stop-Process -Id $node.Id -ErrorAction SilentlyContinue }
+            }
+          }
+      - name: Upload runtime logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-runtime-logs
+          path: ${{ runner.temp }}/coolwallet-runtime-logs
+          if-no-files-found: warn
