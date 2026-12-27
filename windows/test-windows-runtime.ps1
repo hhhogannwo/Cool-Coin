@@ -7,7 +7,10 @@ $node = $null
 $gui = $null
 $oldPath = $env:PATH
 try {
-    Expand-Archive -Path "$root/dist/CoolWallet-Windows-x86_64.zip" -DestinationPath $temp
+    $zip = "$root/dist/CoolWallet-Windows-x86_64.zip"
+    $expected = ((Get-Content "$root/dist/SHA256SUMS-Windows.txt" -TotalCount 1) -split '\s+')[0]
+    if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne $expected) { throw 'Package SHA256 mismatch' }
+    Expand-Archive -Path $zip -DestinationPath $temp
     $app = Join-Path $temp 'CoolWallet-Windows-x86_64'
     $cli = Join-Path $app 'bin/coolcoin-cli.exe'
     $data = Join-Path $temp 'isolated data'
@@ -17,6 +20,8 @@ try {
     $listener.Start()
     $port = $listener.LocalEndpoint.Port
     $listener.Stop()
+    # Isolated credentials avoid the pre-cookie startup race during -rpcwait.
+    $rpcPassword = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
     @"
 regtest=1
 server=1
@@ -24,6 +29,8 @@ listen=0
 networkactive=0
 dnsseed=0
 fallbackfee=0.001
+rpcuser=rc4_ci
+rpcpassword=$rpcPassword
 [regtest]
 rpcport=$port
 "@ | Set-Content -Encoding ascii $conf
@@ -34,6 +41,10 @@ rpcport=$port
         if ($LASTEXITCODE -ne 0) { throw "RPC failed: $args" }
         return $output
     }
+    & "$app/bin/coolcoind.exe" --version
+    if ($LASTEXITCODE -ne 0) { throw "Packaged daemon failed to start: $LASTEXITCODE" }
+    & $cli --version
+    if ($LASTEXITCODE -ne 0) { throw "Packaged CLI failed to start: $LASTEXITCODE" }
     & "$app/bin/minerd.exe" --version
     if ($LASTEXITCODE -ne 0) { throw "Packaged CPUminer failed" }
     $node = Start-Process -FilePath "$app/bin/coolcoind.exe" -ArgumentList @("-datadir=`"$data`"", "-conf=`"$conf`"") -PassThru -RedirectStandardOutput "$temp/node.out" -RedirectStandardError "$temp/node.err"
@@ -71,7 +82,8 @@ rpcport=$port
         & $cli "-datadir=$data" "-conf=$conf" stop | Out-Null
         if (-not $node.WaitForExit(30000)) { Stop-Process -Id $node.Id -Force }
     }
-    if (Test-Path "$temp/node.err") { Get-Content "$temp/node.err" -Tail 20 }
+    if (Test-Path "$temp/node.out") { Get-Content "$temp/node.out" -Tail 30 }
+    if (Test-Path "$temp/node.err") { Get-Content "$temp/node.err" -Tail 30 }
     $env:PATH = $oldPath
     Remove-Item -LiteralPath $temp -Recurse -Force
 }
