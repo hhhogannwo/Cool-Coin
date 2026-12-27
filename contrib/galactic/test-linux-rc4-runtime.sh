@@ -61,7 +61,9 @@ start_node() {
     section=main
     [[ "$chain" == regtest ]] && section=regtest
     {
-        [[ "$chain" != regtest ]] || echo 'regtest=1'
+        if [[ "$chain" == regtest ]]; then
+            printf 'regtest=1\nfallbackfee=0.001\n'
+        fi
         printf 'server=1\nlisten=0\nnetworkactive=0\ndnsseed=0\nwalletbroadcast=%s\n' "$broadcast"
         printf 'rpcuser=rc4test\nrpcpassword=%s\n[%s]\nrpcport=%s\n' "$pass" "$section" "$port"
     } > "$CONF"
