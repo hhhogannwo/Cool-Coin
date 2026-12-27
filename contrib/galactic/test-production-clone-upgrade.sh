@@ -28,7 +28,10 @@ cleanup() {
 trap cleanup EXIT
 DATA="$TMP/data"
 cp -a -- "$SNAP/original-data" "$DATA"
-CONF="$TMP/offline.conf"
+CONF="$DATA/coolcoin.conf"
+# Replace only the private test copy of the original configuration.
+# The live data folder and retained snapshot are never edited.
+rm -f -- "$CONF"
 PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
 PASS="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
 cat > "$CONF" <<EOF
