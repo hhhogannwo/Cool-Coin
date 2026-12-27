@@ -1,40 +1,78 @@
-name: Test exact RC3 Windows package
+name: Rebuild and test RC3 Windows runtime
 
 on:
   workflow_dispatch:
   push:
     branches:
       - test/v27.3.3-rc3-windows-runtime
-
-permissions:
-  contents: read
-  actions: read
+    paths:
+      - '.github/workflows/test-windows-runtime.yml'
+      - 'windows/build-windows.sh'
 
 jobs:
-  windows-runtime:
+  windows-x86_64:
     runs-on: windows-2025
-    timeout-minutes: 12
+    timeout-minutes: 60
+
+    defaults:
+      run:
+        shell: msys2 {0}
+
     steps:
-      - name: Download verified build artifact
-        uses: actions/download-artifact@v4
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install MSYS2 build tools
+        uses: msys2/setup-msys2@v2
         with:
-          name: CoolWallet-Windows-x86_64
-          run-id: '52051951570'
-          github-token: ${{ github.token }}
-          path: package
-      - name: Download build checksum
-        uses: actions/download-artifact@v4
-        with:
-          name: CoolWallet-Windows-SHA256
-          run-id: '52051951570'
-          github-token: ${{ github.token }}
-          path: checksum
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            make
+            automake
+            autoconf
+            libtool
+            pkgconf
+            zip
+            file
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt5-base
+            mingw-w64-ucrt-x86_64-qt5-tools
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-libevent
+            mingw-w64-ucrt-x86_64-miniupnpc
+            mingw-w64-ucrt-x86_64-zeromq
+            mingw-w64-ucrt-x86_64-sqlite3
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-libsodium
+            patch
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-curl
+
+      - name: Build and package
+        run: |
+          echo "GitHub workspace: $GITHUB_WORKSPACE"
+          cd "$(cygpath -u "$GITHUB_WORKSPACE")"
+
+          echo "Current directory:"
+          pwd
+
+          echo "Windows files:"
+          ls -la windows
+
+          test -f windows/build-windows.sh
+          chmod +x windows/build-windows.sh
+          bash windows/build-windows.sh
+
       - name: Verify and unpack exact archive
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $zip = (Get-Item package/CoolWallet-Windows-x86_64.zip).FullName
-          $expected = ((Get-Content checksum/SHA256SUMS-Windows.txt -Raw).Trim() -split '\s+')[0]
+          $zip = (Get-Item dist/CoolWallet-Windows-x86_64.zip).FullName
+          $expected = ((Get-Content dist/SHA256SUMS-Windows.txt -Raw).Trim() -split '\s+')[0]
           $actual = (Get-FileHash $zip -Algorithm SHA256).Hash
           if ($expected -notmatch '^[0-9a-fA-F]{64}$' -or $actual -ne $expected) {
             throw 'Windows archive checksum mismatch'
@@ -180,3 +218,17 @@ jobs:
           name: Windows-runtime-logs
           path: ${{ runner.temp }}/coolwallet-runtime-logs
           if-no-files-found: warn
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: CoolWallet-Windows-x86_64
+          path: dist/CoolWallet-Windows-x86_64.zip
+          if-no-files-found: error
+
+      - name: Upload checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: CoolWallet-Windows-SHA256
+          path: dist/SHA256SUMS-Windows.txt
+          if-no-files-found: error
