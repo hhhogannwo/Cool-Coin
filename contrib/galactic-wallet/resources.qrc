@@ -6,5 +6,6 @@
     <file alias="Galactic-Starfield.png">assets/Galactic-Starfield.png</file>
     <file alias="Galactic-Header.png">assets/Galactic-Header-Candidate.png</file>
     <file alias="Galactic-Decorative.png">assets/Galactic-Decorative-Preview.png</file>
+    <file alias="CoolCoin-Icon.png">icons/CoolCoin-Icon.png</file>
   </qresource>
 </RCC>
