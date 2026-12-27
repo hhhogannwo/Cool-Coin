@@ -88,6 +88,14 @@ jobs:
             $node = Start-Process -FilePath $daemon -ArgumentList @(
               "-datadir=`"$data`"", "-conf=`"$conf`"", '-regtest'
             ) -WorkingDirectory $root -PassThru -RedirectStandardOutput "$logs/node-stdout.txt" -RedirectStandardError "$logs/node-stderr.txt"
+            $cookie = Join-Path $data 'regtest/.cookie'
+            $deadline = (Get-Date).AddSeconds(60)
+            while (-not (Test-Path -LiteralPath $cookie)) {
+              $node.Refresh()
+              if ($node.HasExited) { throw "Daemon exited before RPC startup: $($node.ExitCode)" }
+              if ((Get-Date) -gt $deadline) { throw 'Daemon did not create RPC cookie' }
+              Start-Sleep -Milliseconds 500
+            }
             $info = Invoke-CoolCli -rpcwait '-rpcwaittimeout=60' getblockchaininfo | ConvertFrom-Json
             if ($info.chain -ne 'regtest') { throw 'Refusing non-regtest node' }
             Write-Host 'PASS: packaged daemon starts on isolated regtest'
@@ -130,6 +138,11 @@ jobs:
               throw 'Miner did not report a hashrate during the offline benchmark'
             }
             Write-Host 'PASS: native SHA-256d CPU mining benchmark reports hashrate'
+          } catch {
+            foreach ($log in @("$logs/node-stdout.txt", "$logs/node-stderr.txt", "$data/regtest/debug.log", "$logs/gui-stderr.txt", "$logs/miner-stdout.txt", "$logs/miner-stderr.txt")) {
+              if (Test-Path $log) { Write-Host "--- $log ---"; Get-Content $log -Tail 40 | Out-Host }
+            }
+            throw
           } finally {
             if ($bench -and -not $bench.HasExited) { Stop-Process -Id $bench.Id -ErrorAction SilentlyContinue }
             if ($window -and -not $window.HasExited) { Stop-Process -Id $window.Id -ErrorAction SilentlyContinue }
