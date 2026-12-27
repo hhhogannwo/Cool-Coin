@@ -175,6 +175,12 @@ copy_dlls "$STAGE/bin" \
   "$STAGE/bin/coolcoin-cli.exe" \
   "$STAGE/bin/minerd.exe"
 
+# windeployqt does not include all transitive MSYS2 Qt dependencies.
+# Collect dependencies of the GUI, Qt DLLs and all deployed plugins into
+# the application directory, where the native loader can find them.
+mapfile -d '' -t gui_runtime < <(find "$STAGE" -path "$STAGE/bin" -prune -o -type f -iname '*.dll' -print0)
+copy_dlls "$STAGE" "$STAGE/CoolWallet.exe" "${gui_runtime[@]}"
+
 "$STAGE/bin/coolcoind.exe" --version
 "$STAGE/bin/coolcoin-cli.exe" --version
 "$STAGE/bin/minerd.exe" --version
