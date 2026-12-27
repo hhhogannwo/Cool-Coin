@@ -1,0 +1,61 @@
+name: Publish verified RC4 desktop artifacts
+on:
+  push:
+    branches:
+      - release/rc4-desktop-assets
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Verify exact CI artifacts and append to existing RC4 pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=hhhogannwo/Cool-Coin
+          tag=v27.3.3-rc4
+          test "$(gh api "repos/$repo/commits/$tag" --jq .sha)" = f47ec70162e7ea772068861baf55f00d65218495
+          gh api "repos/$repo/releases/tags/$tag" > release.json
+          jq -e '.id == 499213776 and .draft == false and .prerelease == true and (.assets | length == 2) and ([.assets[].name] | sort == ["CoolWallet-v27.3.3-rc4-linux-x86_64.tar.gz","SHA256SUMS"])' release.json
+          mkdir -p assets linux
+          gh release download "$tag" -R "$repo" --pattern 'CoolWallet-v27.3.3-rc4-linux-x86_64.tar.gz' --pattern SHA256SUMS --dir linux
+          (cd linux; printf '%s  %s\n' 01ecef47afd58d1f7ecf5a34e686ec8ec5f9e0f1fc0c6028f1e491d234f85315 CoolWallet-v27.3.3-rc4-linux-x86_64.tar.gz e3e5297046833b07941a105e15584801413e386feea2a8dcbab0179d73b639de SHA256SUMS | sha256sum -c -; sha256sum -c SHA256SUMS)
+          fetch() {
+            local id="$1" digest="$2" filename="$3"
+            gh api "repos/$repo/actions/artifacts/$id/zip" > "$id.zip"
+            printf '%s  %s\n' "$digest" "$id.zip" | sha256sum -c -
+            test "$(unzip -Z1 "$id.zip")" = "$filename"
+            unzip -p "$id.zip" "$filename" > "assets/$filename"
+            test -s "assets/$filename"
+          }
+          fetch 17960064109 be98d705a9bad9d5e87f15276f9193b3024520ea6b4898fbdfda18c5fe194d5e CoolWallet-Windows-x86_64.zip
+          fetch 17959898866 30962c416fc5255135ee2c0251262108a8e7094d6ca114d21b16b5b23a81c3a0 SHA256SUMS-Windows.txt
+          fetch 17973686682 95e1bb8cfe313ba1a41f2095186bf7c10fcb2b852d9741b0b7cf44b2c0f12c49 CoolWallet-macOS-Intel.zip
+          fetch 17973338458 433181b75d7bb121b88371ada0429a0194c0f1ed107b879e412c3da5421756c4 SHA256SUMS-macOS-Intel.txt
+          fetch 17986733911 d1d718bd37c8ec7e337a44daee7f85e943a5a7ce081becf03d0be45d796d80ca CoolWallet-macOS-AppleSilicon.zip
+          fetch 17987537759 31574dd18d5f63d685217a90543c72f3024975c8860f4cf934b7be8f0751ff57 SHA256SUMS-macOS-AppleSilicon.txt
+          (cd assets; sha256sum -c SHA256SUMS-Windows.txt; sha256sum -c SHA256SUMS-macOS-Intel.txt; sha256sum -c SHA256SUMS-macOS-AppleSilicon.txt)
+          cat > notes.md <<'EOF'
+          CoolWallet v27.3.3 RC4 — Galactic Edition is a public testing pre-release, not an independently audited stable release.
+          
+          Packages: Linux x86-64, Windows x86-64, macOS Intel x86-64 and macOS Apple Silicon arm64. Verify the matching SHA256 checksum before extracting. Back up existing wallets and use separate test data; do not use this experimental release with production funds. Windows XP is unsupported.
+          
+          Linux: original RC4 package and source tag unchanged. Windows and macOS passed native CI package runtime integration: test block generation, transaction confirmation, wallet restoration, GUI launch and CPUminer executable startup. These are native CI checks, not live-network mining or physical-device compatibility tests.
+          
+          Outstanding: physical-device/live mining tests, native bundled solo CKPool support on Windows/macOS, macOS Developer ID signing/notarization and independent security audit. The macOS packages are ad-hoc signed; no notarization is claimed.
+          
+          Build provenance:
+          - Linux source tag: f47ec70162e7ea772068861baf55f00d65218495
+          - Windows source: 44739e8eb33f16e73d7b021e9482193d074ff15e — https://github.com/hhhogannwo/Cool-Coin/actions/runs/52069085432
+          - macOS source: 5ce0e11191b68413fde1124c368dbadf0bd8d4b0 — https://github.com/hhhogannwo/Cool-Coin/actions/runs/52088247316
+          
+          Windows and macOS source preparation branches differ from the Linux tag by platform packaging/build/runtime-test changes. The existing Linux tag and package are preserved. No consensus change is intended.
+          EOF
+          gh release edit "$tag" -R "$repo" --prerelease --notes-file notes.md
+          gh release upload "$tag" -R "$repo" assets/*
+          gh release view "$tag" -R "$repo" --json url,isPrerelease,assets --jq '{url,isPrerelease,assets:[.assets[].name]}'
