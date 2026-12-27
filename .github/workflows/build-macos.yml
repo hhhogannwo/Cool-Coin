@@ -3,45 +3,52 @@ name: Build CoolWallet for macOS
 on:
   workflow_dispatch:
   push:
+    branches:
+      - prepare/v27.3.3-rc4-macos
     tags:
       - "v*"
 
 jobs:
-  macos-intel:
-    name: macOS Intel
-    runs-on: macos-15-intel
-
+  macos:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: Intel
+          - runner: macos-15
+            arch: AppleSilicon
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@v4
       - name: Install build dependencies
+        shell: bash
         run: |
           brew update
           set -o pipefail
-          if ! brew install cmake ninja qt@5 2>&1 | tee "$RUNNER_TEMP/brew.log"; then
+          deps=(cmake ninja qt@5 autoconf automake libtool pkgconf boost libevent sqlite openssl@3 libsodium curl jq)
+          if ! brew install "${deps[@]}" 2>&1 | tee "$RUNNER_TEMP/brew.log"; then
             grep -F "Homebrew could not link python@3.15" "$RUNNER_TEMP/brew.log"
             brew list --versions python@3.15
             brew link --overwrite python@3.15
-            brew install cmake ninja qt@5
+            brew install "${deps[@]}"
           fi
-          test -x "$(brew --prefix qt@5)/bin/macdeployqt" 
-
+          test -x "$(brew --prefix qt@5)/bin/macdeployqt"
       - name: Build and package CoolWallet
-        run: |
-          chmod +x macos/scripts/build-macos.sh
-          macos/scripts/build-macos.sh
-
+        run: bash macos/scripts/build-macos.sh
+      - name: Native macOS package integration test
+        run: bash macos/scripts/test-macos-runtime.sh
       - name: Upload macOS package
         uses: actions/upload-artifact@v4
         with:
-          name: CoolWallet-macOS-Intel
-          path: dist/CoolWallet-macOS-Intel.zip
+          name: CoolWallet-macOS-${{ matrix.arch }}-RC4
+          path: dist/CoolWallet-macOS-${{ matrix.arch }}.zip
           if-no-files-found: error
-
       - name: Upload macOS checksum
         uses: actions/upload-artifact@v4
         with:
-          name: CoolWallet-macOS-Intel-SHA256
-          path: dist/SHA256SUMS-macOS-Intel.txt
+          name: CoolWallet-macOS-${{ matrix.arch }}-RC4-SHA256
+          path: dist/SHA256SUMS-macOS-${{ matrix.arch }}.txt
           if-no-files-found: error
