@@ -404,6 +404,9 @@ MiningDialog::MiningDialog(QWidget* parent)
     soloButtons->addWidget(startSoloButton_);
     soloButtons->addWidget(stopSoloButton_);
 
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    soloInfo->setText(tr("Solo mining requires a compatible external CKPool server at 127.0.0.1:3334. Native CKPool is not included."));
+#endif
     soloLayout->addWidget(soloInfo);
     soloLayout->addWidget(soloStatus_);
     soloHashrate_ = new QLabel(tr("Hashrate: 0 H/s"), soloGroup);

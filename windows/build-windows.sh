@@ -93,7 +93,9 @@ GUI="$(find "$GUI_BUILD" -type f -name 'CoolWallet.exe' | head -n1 || true)"
 [[ -f "$GUI" ]] || { echo "ERROR: CoolWallet.exe not found"; exit 1; }
 
 cp -f "$GUI" "$STAGE/CoolWallet.exe"
-mkdir -p "$STAGE/styles"
+mkdir -p "$STAGE/styles" "$STAGE/icons"
+cp -f "$GUI_SRC/icons/CoolCoin-Icon.png" "$STAGE/icons/"
+cp -f "$GUI_SRC/icons/CoolCoin.ico" "$STAGE/icons/"
 cp -f "$GUI_SRC/styles/galactic.qss" "$STAGE/styles/"
 
 echo "== Installing Qt ANGLE runtime =="
@@ -131,6 +133,8 @@ WINDEPLOYQT="$(command -v windeployqt-qt5.exe 2>/dev/null || true)"
 cp -f "$ROOT/windows/START-COOLWALLET.bat" "$STAGE/START-COOLWALLET.bat"
 cp -f "$ROOT/windows/STOP-COOLWALLET.bat" "$STAGE/STOP-COOLWALLET.bat"
 cp -f "$ROOT/windows/README-WINDOWS.txt" "$STAGE/README-WINDOWS.txt"
+cp -f "$ROOT/COPYING" "$STAGE/COPYING"
+git -C "$ROOT" rev-parse HEAD > "$STAGE/SOURCE-COMMIT"
 
 cat > "$STAGE/data/coolcoin.conf" <<'EOF'
 server=1

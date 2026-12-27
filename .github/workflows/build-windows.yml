@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - prepare/v27.3.3-rc4-windows
     tags:
       - "v*"
 
@@ -64,6 +65,10 @@ jobs:
           test -f windows/build-windows.sh
           chmod +x windows/build-windows.sh
           bash windows/build-windows.sh
+
+      - name: Native Windows wallet integration test
+        shell: pwsh
+        run: ./windows/test-windows-runtime.ps1
 
       - name: Upload Windows package
         uses: actions/upload-artifact@v4

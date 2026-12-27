@@ -46,6 +46,7 @@ protected:
 };
 
 #include <QApplication>
+#include <QIcon>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -54,6 +55,7 @@ protected:
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+    app.setWindowIcon(QIcon(":/CoolCoin-Icon.png"));
     CoolMessageBoxTheme messageBoxTheme;
     app.installEventFilter(&messageBoxTheme);
     QDir::setCurrent(QCoreApplication::applicationDirPath());
