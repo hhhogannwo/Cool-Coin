@@ -17,10 +17,13 @@ jobs:
         include:
           - runner: macos-15-intel
             arch: Intel
+            # Intel Homebrew dependencies can require lengthy source builds.
+            timeout: 300
           - runner: macos-15
             arch: AppleSilicon
+            timeout: 90
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.timeout }}
     steps:
       - uses: actions/checkout@v4
       - name: Install build dependencies
