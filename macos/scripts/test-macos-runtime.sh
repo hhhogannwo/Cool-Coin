@@ -57,7 +57,10 @@ TX="$("${CLI[@]}" -rpcwallet=coolwallet sendtoaddress "$DEST" 1)"
 "${CLI[@]}" -rpcwallet=coolwallet backupwallet "$TMP/test-wallet.dat" >/dev/null
 "${CLI[@]}" restorewallet restored "$TMP/test-wallet.dat" >/dev/null
 "${CLI[@]}" -rpcwallet=restored getwalletinfo | "$JQ" -e '.format == "sqlite" and .txcount > 0' >/dev/null
-COOLCOIN_CLI="$BIN/bin/coolcoin-cli" COOLCOIN_DATADIR="$DATA" COOLCOIN_CONF="$CONF" \
+unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH DYLD_LIBRARY_PATH DYLD_FRAMEWORK_PATH
+# Exercise the real Cocoa plugin, not an offscreen substitute.
+QT_DEBUG_PLUGINS=1 QT_QPA_PLATFORM=cocoa \
+ COOLCOIN_CLI="$BIN/bin/coolcoin-cli" COOLCOIN_DATADIR="$DATA" COOLCOIN_CONF="$CONF" \
  COOLCOIN_WALLET=coolwallet "$BIN/CoolWallet" > "$TMP/gui.log" 2>&1 &
 GUI=$!
 sleep 20

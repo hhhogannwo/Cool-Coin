@@ -56,6 +56,8 @@ test -d "$APP"
 mkdir -p "$APP/Contents/MacOS/styles" "$APP/Contents/MacOS/bin"
 cp "$SOURCE/styles/galactic.qss" "$APP/Contents/MacOS/styles/"
 "$QT_PREFIX/bin/macdeployqt" "$APP" -verbose=2
+# Normalize framework/plugin load commands against the relocated application bundle.
+python3 "$ROOT/macos/scripts/fix-qt-bundle-links.py" "$APP"
 install -m 755 "$DAEMON" "$APP/Contents/MacOS/bin/coolcoind"
 install -m 755 "$CLI" "$APP/Contents/MacOS/bin/coolcoin-cli"
 install -m 755 "$MINER_WORK/cpuminer-2.5.1-8da0556cec32/minerd" "$APP/Contents/MacOS/bin/minerd"
