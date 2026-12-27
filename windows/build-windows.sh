@@ -60,6 +60,7 @@ tar -xzf "$ARCHIVE" -C "$MINER_WORK"
 
 (
   cd "$MINER_WORK/cpuminer-2.5.1-8da0556cec32"
+  patch -p1 < "$ROOT/windows/cpuminer-pkgconfig.patch"
   bash autogen.sh
   ./configure CFLAGS="-O3 -std=gnu11"
   make -j2
@@ -70,6 +71,7 @@ cp "$MINER_WORK/cpuminer-2.5.1-8da0556cec32/minerd.exe" \
 
 mkdir -p "$STAGE/miner-source"
 cp "$ARCHIVE" "$STAGE/miner-source/"
+cp "$ROOT/windows/cpuminer-pkgconfig.patch" "$STAGE/miner-source/"
 cp -a "$MATERIALS/licenses/cpuminer" "$STAGE/miner-source/"
 cp "$ROOT/windows/build-windows.sh" "$STAGE/miner-source/"
 
