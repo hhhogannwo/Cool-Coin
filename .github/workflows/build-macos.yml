@@ -18,7 +18,14 @@ jobs:
       - name: Install build dependencies
         run: |
           brew update
-          brew install cmake ninja qt@5
+          set -o pipefail
+          if ! brew install cmake ninja qt@5 2>&1 | tee "$RUNNER_TEMP/brew.log"; then
+            grep -F "Homebrew could not link python@3.15" "$RUNNER_TEMP/brew.log"
+            brew list --versions python@3.15
+            brew link --overwrite python@3.15
+            brew install cmake ninja qt@5
+          fi
+          test -x "$(brew --prefix qt@5)/bin/macdeployqt" 
 
       - name: Build and package CoolWallet
         run: |

@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SOURCE="$ROOT/macos/CoolWallet-v2"
+SOURCE="$ROOT/contrib/galactic-wallet"
 BUILD="$ROOT/build-macos"
 DIST="$ROOT/dist"
 PACKAGE="$DIST/CoolWallet-macOS-Intel"
@@ -16,6 +16,7 @@ cmake \
   -S "$SOURCE" \
   -B "$BUILD" \
   -G Ninja \
+  -DCMAKE_MACOSX_BUNDLE=ON \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$QT_PREFIX"
 
@@ -29,13 +30,15 @@ if [[ ! -d "$APP" ]]; then
     exit 1
 fi
 
+mkdir -p "$APP/Contents/MacOS/styles"
+cp "$SOURCE/styles/galactic.qss" "$APP/Contents/MacOS/styles/"
 "$QT_PREFIX/bin/macdeployqt" "$APP" -verbose=2
 
 cp -R "$APP" "$PACKAGE/"
 
 cat > "$PACKAGE/README.txt" <<'README'
 CoolWallet for macOS Intel
-Version 27.1.0
+Version 27.3.3 RC3 - GUI test
 
 This initial macOS package contains the native CoolWallet graphical
 application.
