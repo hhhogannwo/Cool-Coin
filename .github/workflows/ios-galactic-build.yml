@@ -1,0 +1,25 @@
+name: Cool Coin Galactic iOS build
+on:
+  push:
+    branches: [main, "ios/galactic-wallet-port"]
+    paths:
+      - "ios/CoolCoinGalacticWallet/**"
+      - ".github/workflows/ios-galactic-build.yml"
+  pull_request:
+    paths:
+      - "ios/CoolCoinGalacticWallet/**"
+      - ".github/workflows/ios-galactic-build.yml"
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: ios/CoolCoinGalacticWallet
+        run: xcodegen generate
+      - name: Build iOS Simulator app
+        working-directory: ios/CoolCoinGalacticWallet
+        run: xcodebuild -project CoolCoinGalacticWallet.xcodeproj -scheme CoolCoinGalacticWallet -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
