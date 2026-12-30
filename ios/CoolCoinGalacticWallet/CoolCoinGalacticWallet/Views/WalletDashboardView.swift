@@ -18,6 +18,7 @@ struct WalletDashboardView: View {
                 case 1: WalletActionView(title: "Send COOL", symbol: "arrow.up.right")
                 case 2: WalletActionView(title: "Receive COOL", symbol: "arrow.down.left")
                 case 3: ActivityView()
+                case 4: QRScannerScreen()
                 default: dashboard
                 }
             }
@@ -28,6 +29,7 @@ struct WalletDashboardView: View {
                 tab("Send", icon: "arrow.up.right", index: 1)
                 tab("Receive", icon: "arrow.down.left", index: 2)
                 tab("Activity", icon: "clock.arrow.circlepath", index: 3)
+                tab("Scan", icon: "qrcode.viewfinder", index: 4)
             }
             .padding(.top, 10)
             .background(CoolTheme.panel)
