@@ -10,28 +10,50 @@ private enum CoolTheme {
 struct WalletDashboardView: View {
     @State private var selectedTab = 0
 
+    private let tabs: [(String, String)] = [
+        ("Home", "square.grid.2x2"),
+        ("Send", "arrow.up.right"),
+        ("Receive", "arrow.down.left"),
+        ("Scan", "qrcode.viewfinder"),
+        ("Swap", "arrow.left.arrow.right"),
+        ("Mine", "pickaxe"),
+        ("Transactions", "clock.arrow.circlepath"),
+        ("Security", "lock.shield")
+    ]
+
     var body: some View {
         ZStack {
             CoolTheme.background.ignoresSafeArea()
             Group {
                 switch selectedTab {
-                case 1: WalletActionView(title: "Send COOL", symbol: "arrow.up.right")
-                case 2: WalletActionView(title: "Receive COOL", symbol: "arrow.down.left")
-                case 3: ActivityView()
-                case 4: QRScannerScreen()
+                case 1: WalletActionView(title: "Send COOL", symbol: "arrow.up.right",
+                    detail: "Sending is disabled until on-device key management, fee calculation, transaction signing, and secure broadcast are implemented and verified.")
+                case 2: WalletActionView(title: "Receive COOL", symbol: "arrow.down.left",
+                    detail: "A receive address will be generated locally after secure wallet creation is implemented. No address is being fabricated.")
+                case 3: QRScannerScreen()
+                case 4: FeatureStatusView(title: "Swap COOL", symbol: "arrow.left.arrow.right",
+                    status: "Swap provider not connected",
+                    detail: "No swap quote or exchange is available yet. Swap will be enabled only after a trusted COOL-compatible provider and transaction flow are verified.")
+                case 5: FeatureStatusView(title: "Cool Coin Mining", symbol: "pickaxe",
+                    status: "Mobile mining is not running",
+                    detail: "Mining never starts automatically on iPhone. Mobile mining needs a separate compatibility and battery-impact assessment before it can be enabled.")
+                case 6: ActivityView()
+                case 7: FeatureStatusView(title: "Wallet Security", symbol: "lock.shield",
+                    status: "Secure wallet setup required",
+                    detail: "Wallet creation, encrypted recovery backup, Keychain-protected keys, and recovery verification must be completed before this wallet can hold or spend real COOL.")
                 default: dashboard
                 }
             }
         }
         .safeAreaInset(edge: .bottom) {
-            HStack(spacing: 0) {
-                tab("Overview", icon: "square.grid.2x2", index: 0)
-                tab("Send", icon: "arrow.up.right", index: 1)
-                tab("Receive", icon: "arrow.down.left", index: 2)
-                tab("Activity", icon: "clock.arrow.circlepath", index: 3)
-                tab("Scan", icon: "qrcode.viewfinder", index: 4)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(Array(tabs.enumerated()), id: \.offset) { index, item in
+                        tab(item.0, icon: item.1, index: index)
+                    }
+                }
+                .padding(.top, 10)
             }
-            .padding(.top, 10)
             .background(CoolTheme.panel)
             .overlay(alignment: .top) { Rectangle().fill(CoolTheme.green.opacity(0.55)).frame(height: 1) }
         }
@@ -45,7 +67,7 @@ struct WalletDashboardView: View {
                     Image("CoolWallet-Top-Banner")
                         .resizable()
                         .scaledToFit()
-                        .frame(maxWidth: 185, maxHeight: 52)
+                        .frame(maxWidth: 150, maxHeight: 48)
                         .accessibilityLabel("Cool Coin wallet")
                     VStack(alignment: .leading, spacing: 3) {
                         Text("COOL COIN").font(.system(size: 19, weight: .black, design: .rounded)).tracking(1.4).foregroundStyle(.white)
@@ -59,7 +81,7 @@ struct WalletDashboardView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("WALLET BALANCE").font(.system(size: 12, weight: .bold)).tracking(1.5).foregroundStyle(CoolTheme.green)
                     Text("— COOL").font(.system(size: 34, weight: .bold, design: .rounded)).foregroundStyle(.white).minimumScaleFactor(0.7).lineLimit(1)
-                    Text("USD value unavailable until price feed is connected").font(.system(size: 12)).foregroundStyle(CoolTheme.muted)
+                    Text("Live balance unavailable — wallet not connected").font(.system(size: 12)).foregroundStyle(CoolTheme.muted)
                     HStack(spacing: 10) {
                         balanceDetail("AVAILABLE", value: "—")
                         balanceDetail("PENDING", value: "—")
@@ -75,18 +97,22 @@ struct WalletDashboardView: View {
                 .overlay(RoundedRectangle(cornerRadius: 18).stroke(CoolTheme.green, lineWidth: 1.5))
 
                 sectionCard("BLOCKCHAIN SYNC", icon: "arrow.triangle.2.circlepath") {
-                    metricRow("Status", "Not connected")
+                    metricRow("Status", "API not connected")
                     metricRow("Block height", "—")
                     metricRow("Progress", "—")
                 }
                 sectionCard("NETWORK STATUS", icon: "network") {
+                    metricRow("Network", "Cool Coin mainnet")
                     metricRow("Peers", "—")
-                    metricRow("Network", "Cool Coin")
                     metricRow("Connection", "Not configured")
                 }
-                sectionCard("RECENT TRANSACTIONS", icon: "clock.arrow.circlepath") {
-                    Text("Transaction history will appear here after the wallet is securely connected.")
-                        .font(.system(size: 13)).foregroundStyle(CoolTheme.muted)
+                sectionCard("WALLET FEATURES", icon: "square.grid.2x2") {
+                    featureRow("Send / Receive", "Not enabled")
+                    featureRow("Scan", "QR camera screen")
+                    featureRow("Swap", "Provider not connected")
+                    featureRow("Mine", "Manual opt-in only")
+                    featureRow("Transactions", "Waiting for wallet")
+                    featureRow("Wallet Security", "Setup required")
                 }
                 Text("COOL COIN ONLY • No other cryptocurrencies")
                     .font(.system(size: 10, weight: .bold)).tracking(1.2)
@@ -123,6 +149,14 @@ struct WalletDashboardView: View {
         }.font(.system(size: 13))
     }
 
+    private func featureRow(_ name: String, _ status: String) -> some View {
+        HStack {
+            Text(name).foregroundStyle(.white)
+            Spacer()
+            Text(status).foregroundStyle(CoolTheme.muted).multilineTextAlignment(.trailing)
+        }.font(.system(size: 12))
+    }
+
     private func actionButton(_ title: String, icon: String, tab: Int) -> some View {
         Button { selectedTab = tab } label: {
             Label(title, systemImage: icon).font(.system(size: 14, weight: .bold))
@@ -135,23 +169,44 @@ struct WalletDashboardView: View {
         Button { selectedTab = index } label: {
             VStack(spacing: 5) {
                 Image(systemName: icon).font(.system(size: 17, weight: .semibold))
-                Text(title).font(.system(size: 10, weight: .semibold))
+                Text(title).font(.system(size: 9, weight: .semibold)).lineLimit(1)
             }
             .foregroundStyle(selectedTab == index ? CoolTheme.green : CoolTheme.muted)
-            .frame(maxWidth: .infinity)
+            .frame(width: title == "Transactions" ? 78 : 64)
         }
+        .accessibilityLabel(title)
     }
 }
 
 private struct WalletActionView: View {
     let title: String
     let symbol: String
+    let detail: String
+
     var body: some View {
         VStack(spacing: 16) {
             Image(systemName: symbol).font(.system(size: 38)).foregroundStyle(CoolTheme.green)
             Text(title).font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
-            Text("Wallet connection and transaction signing are not configured yet. No funds can be sent or received from this preview.")
-                .multilineTextAlignment(.center).font(.system(size: 14)).foregroundStyle(CoolTheme.muted).padding(.horizontal, 28)
+            Text(detail)
+                .multilineTextAlignment(.center).font(.system(size: 14))
+                .foregroundStyle(CoolTheme.muted).padding(.horizontal, 28)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct FeatureStatusView: View {
+    let title: String
+    let symbol: String
+    let status: String
+    let detail: String
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: symbol).font(.system(size: 40)).foregroundStyle(CoolTheme.green)
+            Text(title).font(.system(size: 23, weight: .bold)).foregroundStyle(.white)
+            Text(status.uppercased()).font(.system(size: 11, weight: .bold)).tracking(1.1).foregroundStyle(CoolTheme.green)
+            Text(detail).multilineTextAlignment(.center).font(.system(size: 14))
+                .foregroundStyle(CoolTheme.muted).padding(.horizontal, 28)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -160,8 +215,8 @@ private struct ActivityView: View {
     var body: some View {
         VStack(spacing: 14) {
             Image(systemName: "clock.arrow.circlepath").font(.system(size: 36)).foregroundStyle(CoolTheme.green)
-            Text("COOL COIN ACTIVITY").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
-            Text("Your confirmed and pending COOL transactions will appear here once connected.")
+            Text("COOL COIN TRANSACTIONS").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
+            Text("Confirmed and pending COOL transactions will appear here once the wallet and authenticated API are connected.")
                 .multilineTextAlignment(.center).font(.system(size: 14)).foregroundStyle(CoolTheme.muted).padding(.horizontal, 28)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
