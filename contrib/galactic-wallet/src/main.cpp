@@ -61,6 +61,31 @@ protected:
 #include <QSaveFile>
 #include <QStandardPaths>
 
+// The compiled-in fixed seeds are Bitcoin nodes and there are no Cool Coin DNS
+// seeds, so a new install only finds the network through these public peers.
+static QStringList macPublicPeers()
+{
+    return {QStringLiteral("pool.cool-coin.us.com:6464"), QStringLiteral("70.187.121.249:6464")};
+}
+
+static QByteArray macDefaultConfig()
+{
+    QByteArray config("server=1\nlisten=1\nrpcport=6463\nport=6464\nfallbackfee=0.00001\nfixedseeds=0\n");
+    for (const QString& peer : macPublicPeers()) config += "addnode=" + peer.toUtf8() + '\n';
+    return config;
+}
+
+static bool configChoosesPeers(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return false;
+    while (!file.atEnd()) {
+        const QByteArray line = file.readLine().trimmed();
+        if (line.startsWith("addnode=") || line.startsWith("connect=")) return true;
+    }
+    return false;
+}
+
 static bool prepareMacWallet()
 {
     // Test harnesses and explicitly configured external nodes keep their paths.
@@ -76,7 +101,7 @@ static bool prepareMacWallet()
         QSaveFile file(conf);
         if (!file.open(QIODevice::WriteOnly)
             || !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
-            || file.write("server=1\nlisten=1\nrpcport=6463\nport=6464\nfallbackfee=0.00001\n") < 0
+            || file.write(macDefaultConfig()) < 0
             || !file.commit()) return false;
     }
     const QStringList base{QString("-datadir=%1").arg(data), QString("-conf=%1").arg(conf)};
@@ -94,12 +119,20 @@ static bool prepareMacWallet()
     };
     QByteArray result;
     if (!run(cli, {"getnetworkinfo"}, 10000, &result)) {
+        // A node that is still starting refuses RPC calls and holds the data
+        // directory lock, so wait for it before reporting a failure.
         if (!run(daemon, {"-daemonwait"}, 120000, nullptr)
-            || !run(cli, {"getnetworkinfo"}, 15000, &result)) return false;
+            && !run(cli, {"-rpcwait", "-rpcwaittimeout=60", "getnetworkinfo"}, 65000, nullptr)) return false;
+        if (!run(cli, {"getnetworkinfo"}, 15000, &result)) return false;
     }
     if (QJsonDocument::fromJson(result).object().value("version").toInt() != 270303) return false;
     if (!run(cli, {"getblockchaininfo"}, 15000, &result)
         || QJsonDocument::fromJson(result).object().value("chain").toString() != "main") return false;
+    // Installs from earlier builds have no peers configured. Connect them without
+    // rewriting the user's file; an "already added" error is harmless.
+    if (!configChoosesPeers(conf)) {
+        for (const QString& peer : macPublicPeers()) run(cli, {"addnode", peer, "add"}, 10000, nullptr);
+    }
     if (!run(cli, {"listwallets"}, 10000, &result)) return false;
     const QJsonArray loaded = QJsonDocument::fromJson(result).array();
     if (!loaded.contains(QJsonValue(QStringLiteral("coolwallet")))) {

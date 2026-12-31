@@ -65,4 +65,36 @@ QT_DEBUG_PLUGINS=1 QT_QPA_PLATFORM=cocoa \
 GUI=$!
 sleep 20
 if ! kill -0 "$GUI" 2>/dev/null; then cat "$TMP/gui.log"; exit 1; fi
+kill -TERM "$GUI" 2>/dev/null || true; wait "$GUI" || true; GUI=""
+codesign --verify --deep --strict "$APP"
+
+# Launch exactly as a new user does: no COOLCOIN_* overrides, no existing data.
+# This uses the real home folder, so only do it on a disposable CI machine.
+if [[ "${CI:-}" == true ]]; then
+    FIRST="$HOME/Library/Application Support/CoolWallet"
+    test ! -e "$FIRST"
+    "$BIN/CoolWallet" > "$TMP/first-launch.log" 2>&1 &
+    GUI=$!
+    FCLI=("$BIN/bin/coolcoin-cli" "-datadir=$FIRST" "-conf=$FIRST/coolcoin.conf")
+    # Main network height known to exist when this test was written.
+    TARGET=41185
+    HEIGHT=0
+    for _ in $(seq 1 600); do
+        sleep 5
+        kill -0 "$GUI" || { cat "$TMP/first-launch.log"; exit 1; }
+        HEIGHT="$("${FCLI[@]}" getblockcount 2>/dev/null || echo 0)"
+        [[ "$HEIGHT" -lt "$TARGET" ]] || break
+    done
+    echo "First launch reached main network block $HEIGHT"
+    "${FCLI[@]}" getpeerinfo | "$JQ" -r '.[] | "\(.addr) \(.subver) synced=\(.synced_blocks)"' || true
+    if [[ "$HEIGHT" -lt "$TARGET" ]]; then tail -n 40 "$FIRST/debug.log"; exit 1; fi
+    "${FCLI[@]}" getblockchaininfo | "$JQ" -e '.chain == "main"' >/dev/null
+    "${FCLI[@]}" getblockhash "$TARGET"
+    "${FCLI[@]}" listwallets | "$JQ" -e 'index("coolwallet") != null' >/dev/null
+    kill -TERM "$GUI"; wait "$GUI" || true; GUI=""
+    "${FCLI[@]}" stop
+    # The app must never write inside its own signed bundle.
+    test ! -e "$BIN/data"
+    codesign --verify --deep --strict "$APP"
+fi
 echo "MACOS RC4 NATIVE PACKAGE RUNTIME PASS: $ARCH regtest block generation, confirmation, wallet restoration, GUI startup and CPUminer executable"

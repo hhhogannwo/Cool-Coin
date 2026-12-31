@@ -28,6 +28,10 @@
 #include <QCoreApplication>
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
+#include "qrcodegen.hpp"
+
+#include <QImage>
+#include <exception>
 
 #include <QDateTime>
 #include <QJsonArray>
@@ -106,6 +110,29 @@ QString runCoolCoinCli(const QStringList& command, bool useWallet = false)
     ).trimmed();
 }
 
+
+bool writeQrCode(const QString& text, const QString& path)
+{
+    try {
+        const qrcodegen::QrCode code = qrcodegen::QrCode::encodeText(
+            text.toUtf8().constData(), qrcodegen::QrCode::Ecc::MEDIUM);
+        constexpr int border = 4;
+        constexpr int scale = 8;
+        const int modules = code.getSize() + 2 * border;
+        QImage image(modules, modules, QImage::Format_RGB32);
+        image.fill(Qt::white);
+        for (int y = 0; y < code.getSize(); ++y) {
+            for (int x = 0; x < code.getSize(); ++x) {
+                if (code.getModule(x, y)) {
+                    image.setPixel(x + border, y + border, qRgb(0, 0, 0));
+                }
+            }
+        }
+        return image.scaled(modules * scale, modules * scale).save(path, "PNG");
+    } catch (const std::exception&) {
+        return false;
+    }
+}
 
 void showRpcConsole(QWidget* parent)
 {
@@ -414,6 +441,7 @@ QString transactionHtml(const QJsonArray& transactions)
 
 } // namespace
 
+#ifndef Q_OS_MACOS
 static void ensureFallbackFee()
 {
     const QString dataDir = "data";
@@ -455,12 +483,17 @@ static void ensureFallbackFee()
     output << fallbackLine << '\n';
     file.close();
 }
+#endif
 
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent),
       ui(new Ui::MainWindow)
 {
+#ifndef Q_OS_MACOS
+    // On macOS startup writes the real configuration. The relative "data"
+    // folder would be inside the signed application bundle.
     ensureFallbackFee();
+#endif
 
     ui->setupUi(this);
 
@@ -847,6 +880,7 @@ MainWindow::MainWindow(QWidget* parent)
             );
         }
 
+#ifdef Q_OS_LINUX
         /*
          * Read established Cool Coin P2P connections directly from Linux.
          * This keeps the peer card working even when rpcuser/rpcpassword
@@ -949,6 +983,7 @@ MainWindow::MainWindow(QWidget* parent)
                 displayedPeers.join('\n')
             );
         }
+#endif
     });
 
     liveDashboardTimer->start();
@@ -1371,40 +1406,7 @@ MainWindow::MainWindow(QWidget* parent)
                     [qrLabel, addressEdit, status, qrFile]() {
                         QFile::remove(qrFile);
 
-                        QProcess qrProcess;
-
-                        qrProcess.start(
-                            "qrencode",
-                            {
-                                "-o",
-                                qrFile,
-                                "-s",
-                                "8",
-                                "-m",
-                                "2",
-                                addressEdit->text()
-                            }
-                        );
-
-                        if (!qrProcess.waitForStarted(3000)) {
-                            qrLabel->clear();
-                            qrLabel->setText(
-                                "QR generator could not start."
-                            );
-                            status->setText(
-                                "Install qrencode and try again."
-                            );
-                            return;
-                        }
-
-                        qrProcess.waitForFinished(5000);
-
-                        if (
-                            qrProcess.exitStatus() !=
-                                QProcess::NormalExit ||
-                            qrProcess.exitCode() != 0 ||
-                            !QFile::exists(qrFile)
-                        ) {
+                        if (!writeQrCode(addressEdit->text(), qrFile)) {
                             qrLabel->clear();
                             qrLabel->setText(
                                 "Could not generate QR code."
@@ -3375,12 +3377,14 @@ MainWindow::MainWindow(QWidget* parent)
                     QCoreApplication::applicationDirPath();
 
                 const QString portableDataDirectory =
-                    QDir(applicationDirectory)
-                        .filePath("data");
+                    qEnvironmentVariable("COOLCOIN_DATADIR",
+                        QDir(applicationDirectory)
+                            .filePath("data"));
 
                 const QString configurationPath =
-                    QDir(portableDataDirectory)
-                        .filePath("coolcoin.conf");
+                    qEnvironmentVariable("COOLCOIN_CONF",
+                        QDir(portableDataDirectory)
+                            .filePath("coolcoin.conf"));
 
                 QString* diagnosticsText =
                     new QString();
@@ -3950,11 +3954,10 @@ MainWindow::MainWindow(QWidget* parent)
                             return;
                         }
 
-                        QProcess::startDetached(
-                            "xdg-open",
-                            {
+                        QDesktopServices::openUrl(
+                            QUrl::fromLocalFile(
                                 portableDataDirectory
-                            }
+                            )
                         );
                     }
                 );
@@ -3984,11 +3987,10 @@ MainWindow::MainWindow(QWidget* parent)
                             return;
                         }
 
-                        QProcess::startDetached(
-                            "xdg-open",
-                            {
+                        QDesktopServices::openUrl(
+                            QUrl::fromLocalFile(
                                 configInfo.absolutePath()
-                            }
+                            )
                         );
                     }
                 );
@@ -5100,9 +5102,11 @@ MainWindow::MainWindow(QWidget* parent)
             static qint64 lastCoolSupplyHeight = -1;
             static QString cachedCoolSupplyText;
 
+            // Scanning the UTXO set on every refresh would stall the first sync.
             if (
-                coolSupplyChainHeight != lastCoolSupplyHeight ||
-                cachedCoolSupplyText.isEmpty()
+                !object.value("initialblockdownload").toBool() &&
+                (coolSupplyChainHeight != lastCoolSupplyHeight ||
+                 cachedCoolSupplyText.isEmpty())
             ) {
                 const QString supplyJson =
                     runCoolCoinCli(
@@ -5433,6 +5437,34 @@ MainWindow::MainWindow(QWidget* parent)
                 QString::number(connections)
             );
 
+#ifndef Q_OS_LINUX
+            // The Linux card reads sockets with "ss"; ask the node elsewhere.
+            QStringList peers;
+            const QJsonArray peerArray =
+                QJsonDocument::fromJson(
+                    runCoolCoinCli({"getpeerinfo"}).toUtf8()
+                ).array();
+
+            for (const QJsonValue& peer : peerArray) {
+                // An empty subver means the handshake has not completed.
+                if (!peer.toObject().value("subver").toString().isEmpty()) {
+                    peers << QString::fromUtf8("● ") +
+                        peer.toObject().value("addr").toString();
+                }
+            }
+
+            const int hiddenPeers = peers.size() - 6;
+
+            if (hiddenPeers > 0) {
+                peers = peers.mid(0, 6);
+                peers << QString("+%1 more").arg(hiddenPeers);
+            }
+
+            ui->connectedPeersValue->setText(
+                peers.isEmpty() ? "No peers" : peers.join('\n')
+            );
+#endif
+
             setLabelText(
                 "protocolValue",
                 QString::number(
@@ -5453,7 +5485,7 @@ MainWindow::MainWindow(QWidget* parent)
             } else if (connections > 0) {
                 networkStatusText = "Connected";
             } else {
-                networkStatusText = "Running";
+                networkStatusText = "Searching for peers";
             }
 
             if (statusLabel) {

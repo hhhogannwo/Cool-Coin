@@ -12,9 +12,10 @@ add_executable(CoolWallet
     src/miningdialog.h
     src/mainwindow.h
     src/mainwindow.ui
+    third_party/qrcodegen/qrcodegen.cpp
     resources.qrc
 )
-target_include_directories(CoolWallet PRIVATE include ${CMAKE_CURRENT_BINARY_DIR})
+target_include_directories(CoolWallet PRIVATE include third_party/qrcodegen ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(CoolWallet Qt5::Widgets Qt5::Network)
 
 if(WIN32)
