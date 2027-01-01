@@ -1,3 +1,5 @@
+#include <consensus/hybrid_event_envelope.h>
+#include <consensus/hybrid_proof_carrier.h>
 // Copyright (c) 2009-2026 Satoshi Nakamoto
 // Copyright (c) 2009-2026 The CoolCoin developers
 // Distributed under the MIT software license, see the accompanying
@@ -91,7 +93,7 @@ bool IsStandard(const CScript& scriptPubKey, const std::optional<unsigned>& max_
     return true;
 }
 
-bool IsStandardTx(const CTransaction& tx, const std::optional<unsigned>& max_datacarrier_bytes, bool permit_bare_multisig, const CFeeRate& dust_relay_fee, std::string& reason)
+bool IsStandardTx(const CTransaction& tx, const std::optional<unsigned>& max_datacarrier_bytes, bool permit_bare_multisig, const CFeeRate& dust_relay_fee, std::string& reason, bool allow_hybrid_stake)
 {
     if (tx.nVersion > TX_MAX_STANDARD_VERSION || tx.nVersion < 1) {
         reason = "version";
@@ -128,10 +130,56 @@ bool IsStandardTx(const CTransaction& tx, const std::optional<unsigned>& max_dat
         }
     }
 
+
+    using namespace Consensus::Hybrid;
+
+    bool hybrid_pair = false;
+
+    if (allow_hybrid_stake && max_datacarrier_bytes) {
+        unsigned markers = 0;
+        unsigned proofs = 0;
+        unsigned data_outputs = 0;
+
+        for (const auto& out : tx.vout) {
+            const auto& script = out.scriptPubKey;
+
+            if (script.empty() || script.front() != OP_RETURN)
+                continue;
+
+            ++data_outputs;
+
+            if (out.nValue != 0)
+                continue;
+
+            StakeEnvelope intent;
+            StakeProofCarrier proof;
+
+            if (DecodeStakeEnvelope(script, intent) &&
+                (intent.intent == StakeIntent::BOND ||
+                 intent.intent == StakeIntent::EXIT))
+                ++markers;
+
+            if (DecodeStakeProofCarrier(script, proof))
+                ++proofs;
+        }
+
+        hybrid_pair = markers == 1 &&
+                      proofs == 1 &&
+                      data_outputs == 2;
+    }
+
     unsigned int nDataOut = 0;
     TxoutType whichType;
     for (const CTxOut& txout : tx.vout) {
-        if (!::IsStandard(txout.scriptPubKey, max_datacarrier_bytes, whichType)) {
+
+        auto carrier_limit = max_datacarrier_bytes;
+        StakeProofCarrier proof;
+
+        if (hybrid_pair &&
+            DecodeStakeProofCarrier(txout.scriptPubKey, proof))
+            carrier_limit = 146U;
+
+        if (!::IsStandard(txout.scriptPubKey, carrier_limit, whichType)) {
             reason = "scriptpubkey";
             return false;
         }
@@ -148,7 +196,7 @@ bool IsStandardTx(const CTransaction& tx, const std::optional<unsigned>& max_dat
     }
 
     // only one OP_RETURN txout is permitted
-    if (nDataOut > 1) {
+    if (nDataOut > 1 && !hybrid_pair) {
         reason = "multi-op-return";
         return false;
     }

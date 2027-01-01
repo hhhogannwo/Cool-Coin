@@ -1,3 +1,4 @@
+#include <cstdio>
 // Copyright (c) 2011-2022 The CoolCoin developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -286,7 +287,8 @@ TestChain100Setup::TestChain100Setup(
         const bool block_tree_db_in_memory)
     : TestingSetup{ChainType::REGTEST, extra_args, coins_db_in_memory, block_tree_db_in_memory}
 {
-    SetMockTime(1598887952);
+    // Start the test clock after the configured genesis block.
+    SetMockTime(Params().GenesisBlock().GetBlockTime() + 1);
     constexpr std::array<unsigned char, 32> vchKey = {
         {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}};
     coinbaseKey.Set(vchKey.begin(), vchKey.end(), true);
@@ -296,9 +298,13 @@ TestChain100Setup::TestChain100Setup(
 
     {
         LOCK(::cs_main);
+        const auto* tip = m_node.chainman->ActiveChain().Tip();
+        assert(tip != nullptr);
+        assert(tip->nHeight == COINBASE_MATURITY);
+
         assert(
-            m_node.chainman->ActiveChain().Tip()->GetBlockHash().ToString() ==
-            "571d80a9967ae599cec0448b0b0ba1cfb606f584d8069bd7166b86854ba7a191");
+            tip->GetBlockHash().ToString() ==
+            "07d3255debde01c09abbff4d6dfe997ecd95a807a35f9ed80eb6df605edd1aa5");
     }
 }
 

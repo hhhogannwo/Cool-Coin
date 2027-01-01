@@ -1,0 +1,36 @@
+{
+  "wallet_source_commit": "cfd8b9a0997a756f306f3da7aac6b6538b94537e",
+  "components": [
+    {
+      "name": "CKPool",
+      "version": "1.1.1",
+      "license": "GPL-3.0-or-later (core source headers); see preserved third-party notices",
+      "commit": "e700ca0be486ec863613273154da98415838fd7c",
+      "upstream": "https://github.com/ckolivas/ckpool",
+      "binary_sha256": "9688843ab4795d3900b189f292a6de070a580e1301b1cbd01e1ea1db022f9ff1",
+      "provenance": "Original RC2 binary is byte-for-byte identical to strip(original local build). Tracked code unmodified; local runtime configuration excluded."
+    },
+    {
+      "name": "CPUminer (minerd)",
+      "version": "2.5.1",
+      "license": "GPL-2.0-or-later in core source headers; preserve COPYING and bundled notices",
+      "commit": "8da0556cec32819d967734527a8e0f1d8efb0671",
+      "upstream": "https://github.com/pooler/cpuminer/tree/v2.5.1",
+      "binary_sha256": "91fe426b6700344b95afe60e3e7e7792c32004c52106c64e55b687a0368bc5fa",
+      "superseded_internal_test_binary_sha256": "cfdfa01430aa1ce2e0822ec1e18595408319f0ea9671247d8cc28b6be4a81642",
+      "provenance": "Rebuilt from official v2.5.1 tag (2026-12-26), original RC2 binary's corresponding source not recovered; old binary must not be distributed under this manifest."
+    }
+  ],
+  "source_archives": [
+    {
+      "file": "sources/ckpool-1.1.1-e700ca0be486.tar.gz",
+      "sha256": "659ed2e39a6de14f2971f8c2bd3d666e11e92e421571a2d4b7b81a75c00be33d",
+      "bytes": 315057
+    },
+    {
+      "file": "sources/cpuminer-2.5.1-8da0556cec32.tar.gz",
+      "sha256": "88f855cfc8c4f6f55f7f1aa1522e27606be0a57060ffb319c9f9f7e05cf7a711",
+      "bytes": 117415
+    }
+  ]
+}

@@ -1,0 +1,185 @@
+/* COOLWALLET v27.3.4 — GALACTIC EDITION */
+
+QMainWindow {
+    background-color: #08051C;
+}
+
+QWidget#centralwidget {
+    background-color: #08051C;
+    color: #F0EEFF;
+    font-family: "DejaVu Sans";
+    font-size: 12px;
+}
+
+QFrame {
+    background-color: rgba(26, 14, 65, 235);
+    border: 1px solid #6655C9;
+    border-radius: 16px;
+}
+
+QFrame#sidebar {
+    background-color: #140B38;
+    border: 2px solid #8B5CF6;
+    border-radius: 18px;
+}
+
+QFrame#balanceCard {
+    background-color: #24134D;
+    border: 2px solid #FFD166;
+    border-radius: 18px;
+}
+
+QFrame#syncCard,
+QFrame#networkCard,
+QFrame#txCard,
+QFrame#hashrateCard,
+QFrame#supplyCard,
+QFrame#latestCard,
+QFrame#miningCard,
+QFrame#peersCard,
+QFrame#walletInfoCard,
+QFrame#quickCard {
+    background-color: #1B1043;
+    border: 1px solid #6554C8;
+    border-radius: 16px;
+}
+
+QLabel {
+    background: transparent;
+    border: none;
+    color: #EDEAFF;
+}
+
+QLabel#topBanner {
+    background-color: #201047;
+    color: #FFD166;
+    border: 2px solid #8B5CF6;
+    border-radius: 16px;
+    font-size: 24px;
+    font-weight: bold;
+    padding-left: 20px;
+}
+
+QLabel#sidebarTitle {
+    color: #FFD166;
+    font-size: 19px;
+    font-weight: bold;
+}
+
+QLabel#balanceCardTitle,
+QLabel#syncCardTitle,
+QLabel#networkCardTitle,
+QLabel#txCardTitle,
+QLabel#hashrateCardTitle,
+QLabel#supplyCardTitle,
+QLabel#latestCardTitle,
+QLabel#miningCardTitle,
+QLabel#peersCardTitle,
+QLabel#walletInfoCardTitle {
+    color: #A9C7FF;
+    font-size: 15px;
+    font-weight: bold;
+}
+
+QLabel#totalValue {
+    color: #FFD166;
+    font-size: 27px;
+    font-weight: bold;
+}
+
+QLabel#syncBlocks,
+QLabel#networkHashrateValue,
+QLabel#circulatingSupplyValue,
+QLabel#blockHeightValue {
+    color: #7CEBFF;
+    font-weight: bold;
+}
+
+QLabel#syncState,
+QLabel#miningStateValue {
+    color: #75F2B5;
+    font-weight: bold;
+}
+
+QLabel#boltIcon,
+QLabel#cubeIcon {
+    color: #B388FF;
+}
+
+QPushButton {
+    background-color: #35206C;
+    color: #F7F3FF;
+    border: 1px solid #8069E9;
+    border-radius: 10px;
+    padding: 7px;
+    font-weight: bold;
+    text-align: left;
+}
+
+QPushButton:hover {
+    background-color: #5634A0;
+    border: 1px solid #7CEBFF;
+}
+
+QPushButton:pressed {
+    background-color: #201047;
+}
+
+QPushButton#sendButton,
+QPushButton#receiveButton {
+    background-color: #35206C;
+    color: #FFD166;
+    border: 2px solid #FFD166;
+    text-align: center;
+}
+
+QPushButton#sendButton:hover,
+QPushButton#receiveButton:hover {
+    background-color: #61409C;
+}
+
+QProgressBar {
+    background-color: #10092D;
+    color: white;
+    border: 1px solid #8069E9;
+    border-radius: 7px;
+    text-align: center;
+}
+
+QProgressBar::chunk {
+    background-color: #8B5CF6;
+    border-radius: 6px;
+}
+
+
+/* GALACTIC STARFIELD BACKGROUND START */
+
+/* Genuine Qt resource image — no simulated wallet balances. */
+QWidget#centralwidget {
+    background-image: url(:/Galactic-Starfield.png);
+    background-position: center;
+    background-repeat: no-repeat;
+    color: #F0EEFF;
+}
+
+/* Translucent dashboard cards let the stars show through. */
+QFrame#balanceCard {
+    background-color: rgba(36, 19, 77, 225);
+    border: 2px solid #FFD166;
+}
+
+QFrame#syncCard,
+QFrame#networkCard,
+QFrame#txCard,
+QFrame#hashrateCard,
+QFrame#supplyCard,
+QFrame#latestCard,
+QFrame#miningCard,
+QFrame#peersCard,
+QFrame#walletInfoCard,
+QFrame#quickCard {
+    background-color: rgba(27, 16, 67, 220);
+    border: 1px solid #8069E9;
+}
+
+/* GALACTIC STARFIELD BACKGROUND END */

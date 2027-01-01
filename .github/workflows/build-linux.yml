@@ -1,0 +1,54 @@
+name: Build CoolWallet for Linux
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - build/v27.3.4
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential autoconf automake libtool pkg-config bsdmainutils \
+            libboost-dev libevent-dev libsqlite3-dev libzmq3-dev libsodium-dev libcurl4-openssl-dev libjansson-dev yasm \
+            qtbase5-dev qt5-qmake cmake ninja-build patchelf jq
+      - run: bash linux/build-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CoolWallet-Linux-x86_64
+          path: |
+            dist/CoolWallet-v*.tar.gz
+            dist/SHA256SUMS-Linux.txt
+          if-no-files-found: error
+
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:22.04", "ubuntu:24.04", "debian:12"]
+    container: ${{ matrix.image }}
+    steps:
+      - name: Install only what a desktop already has, plus a virtual screen
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends xvfb xauth iproute2 procps libgl1 libegl1 libfontconfig1 libx11-xcb1 fonts-dejavu-core ca-certificates
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: CoolWallet-Linux-x86_64
+          path: dist
+      - run: bash linux/test-linux-package.sh dist/CoolWallet-v*.tar.gz

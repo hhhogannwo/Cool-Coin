@@ -1,3 +1,4 @@
+#include <consensus/hybrid_db_transition.h>
 // Copyright (c) 2012-2022 The CoolCoin developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -250,6 +251,26 @@ bool CCoinsViewCache::BatchWrite(CCoinsMap &mapCoins, const uint256 &hashBlockIn
     return true;
 }
 
+bool CCoinsViewCache::FlushHybrid(
+    const Consensus::Hybrid::HybridDBTransition& transition)
+{
+    // Only explicitly supported backing views may commit.
+    if (hashBlock != transition.new_tip)
+        return false;
+
+    // Preserve cached changes if the atomic write fails.
+    if (!base->BatchWriteHybrid(cacheCoins, transition))
+        return false;
+
+    if (!cacheCoins.empty())
+        throw std::logic_error("Hybrid cache was not cleared");
+
+    ReallocateCache();
+    cachedCoinsUsage = 0;
+
+    return true;
+}
+
 bool CCoinsViewCache::Flush() {
     bool fOk = base->BatchWrite(cacheCoins, hashBlock, /*erase=*/true);
     if (fOk) {
@@ -376,4 +397,19 @@ bool CCoinsViewErrorCatcher::GetCoin(const COutPoint &outpoint, Coin &coin) cons
 
 bool CCoinsViewErrorCatcher::HaveCoin(const COutPoint &outpoint) const {
     return ExecuteBackedWrapper([&]() { return CCoinsViewBacked::HaveCoin(outpoint); }, m_err_callbacks);
+}
+
+
+bool CCoinsView::BatchWriteHybrid(
+    CCoinsMap&,
+    const Consensus::Hybrid::HybridDBTransition&)
+{
+    return false;
+}
+
+bool CCoinsViewErrorCatcher::BatchWriteHybrid(
+    CCoinsMap& mapCoins,
+    const Consensus::Hybrid::HybridDBTransition& transition)
+{
+    return base->BatchWriteHybrid(mapCoins, transition);
 }

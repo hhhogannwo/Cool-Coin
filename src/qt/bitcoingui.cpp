@@ -284,6 +284,19 @@ void CoolCoinGUI::createActions()
     // can be triggered from the tray menu, and need to show the GUI to be useful.
     connect(overviewAction, &QAction::triggered, [this]{ showNormalIfMinimized(); });
     connect(overviewAction, &QAction::triggered, this, &CoolCoinGUI::gotoOverviewPage);
+
+    miningAction = new QAction(tr("Mining"), this);
+    miningAction->setCheckable(true);
+    tabGroup->addAction(miningAction);
+    connect(miningAction, &QAction::triggered,
+        this, &CoolCoinGUI::gotoMiningPage);
+
+    stakingAction = new QAction(tr("Staking"), this);
+    stakingAction->setCheckable(true);
+    tabGroup->addAction(stakingAction);
+    connect(stakingAction, &QAction::triggered,
+        this, &CoolCoinGUI::gotoStakingPage);
+
     connect(sendCoinsAction, &QAction::triggered, [this]{ showNormalIfMinimized(); });
     connect(sendCoinsAction, &QAction::triggered, [this]{ gotoSendCoinsPage(); });
     connect(receiveCoinsAction, &QAction::triggered, [this]{ showNormalIfMinimized(); });
@@ -578,6 +591,8 @@ void CoolCoinGUI::createToolBars()
         toolbar->addAction(sendCoinsAction);
         toolbar->addAction(receiveCoinsAction);
         toolbar->addAction(historyAction);
+        toolbar->addAction(miningAction);
+        toolbar->addAction(stakingAction);
         overviewAction->setChecked(true);
 
 #ifdef ENABLE_WALLET
@@ -795,6 +810,8 @@ void CoolCoinGUI::removeAllWallets()
 void CoolCoinGUI::setWalletActionsEnabled(bool enabled)
 {
     overviewAction->setEnabled(enabled);
+    miningAction->setEnabled(enabled);
+    stakingAction->setEnabled(enabled);
     sendCoinsAction->setEnabled(enabled);
     receiveCoinsAction->setEnabled(enabled);
     historyAction->setEnabled(enabled);
@@ -952,6 +969,18 @@ void CoolCoinGUI::gotoOverviewPage()
 {
     overviewAction->setChecked(true);
     if (walletFrame) walletFrame->gotoOverviewPage();
+}
+
+void CoolCoinGUI::gotoMiningPage()
+{
+    miningAction->setChecked(true);
+    if (walletFrame) walletFrame->gotoMiningPage();
+}
+
+void CoolCoinGUI::gotoStakingPage()
+{
+    stakingAction->setChecked(true);
+    if (walletFrame) walletFrame->gotoStakingPage();
 }
 
 void CoolCoinGUI::gotoHistoryPage()

@@ -24,7 +24,7 @@ BOOST_FIXTURE_TEST_SUITE(validation_tests, TestingSetup)
 static void TestBlockSubsidyHalvings(const Consensus::Params& consensusParams)
 {
     int maxHalvings = 64;
-    CAmount nInitialSubsidy = 50 * COIN;
+    CAmount nInitialSubsidy = 64 * COIN;
 
     CAmount nPreviousSubsidy = nInitialSubsidy * 2; // for height == 0
     BOOST_CHECK_EQUAL(nPreviousSubsidy, nInitialSubsidy * 2);
@@ -57,13 +57,55 @@ BOOST_AUTO_TEST_CASE(subsidy_limit_test)
 {
     const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
     CAmount nSum = 0;
-    for (int nHeight = 0; nHeight < 14000000; nHeight += 1000) {
-        CAmount nSubsidy = GetBlockSubsidy(nHeight, chainParams->GetConsensus());
-        BOOST_CHECK(nSubsidy <= 50 * COIN);
-        nSum += nSubsidy * 1000;
-        BOOST_CHECK(MoneyRange(nSum));
+    constexpr int interval = 500000;
+    BOOST_REQUIRE_EQUAL(
+        chainParams->GetConsensus().nSubsidyHalvingInterval,
+        interval);
+
+    for (int halvings = 0; halvings < 64; ++halvings) {
+        const int height = halvings * interval;
+        const CAmount subsidy =
+            GetBlockSubsidy(height, chainParams->GetConsensus());
+
+        BOOST_CHECK_EQUAL(subsidy, (64 * COIN) >> halvings);
+
+        BOOST_CHECK_EQUAL(
+            GetBlockSubsidy(
+                height + interval - 1,
+                chainParams->GetConsensus()),
+            subsidy);
+
+        BOOST_CHECK(MoneyRange(subsidy));
+
+        nSum += subsidy * interval;
+
+        // Aggregate issuance is distinct from the consensus
+        // monetary range applied to transaction amounts.
+        BOOST_CHECK(nSum >= 0);
+        BOOST_CHECK(nSum <= 64000000 * COIN);
     }
-    BOOST_CHECK_EQUAL(nSum, CAmount{2099999997690000});
+
+    BOOST_CHECK_EQUAL(
+        GetBlockSubsidy(64 * interval, chainParams->GetConsensus()),
+        0);
+
+    BOOST_CHECK_EQUAL(nSum, CAmount{6399999994000000});
+    BOOST_CHECK(nSum <= 64000000 * COIN);
+}
+
+BOOST_AUTO_TEST_CASE(coolcoin_money_range_boundaries)
+{
+    // Preserve the existing consensus monetary range until
+    // a coordinated consensus upgrade explicitly changes it.
+    BOOST_CHECK_EQUAL(MAX_MONEY, 21000000 * COIN);
+
+    BOOST_CHECK(!MoneyRange(-1));
+    BOOST_CHECK(MoneyRange(0));
+    BOOST_CHECK(MoneyRange(64 * COIN));
+    BOOST_CHECK(MoneyRange(MAX_MONEY - 1));
+    BOOST_CHECK(MoneyRange(MAX_MONEY));
+    BOOST_CHECK(!MoneyRange(MAX_MONEY + 1));
+    BOOST_CHECK(!MoneyRange(64000000 * COIN));
 }
 
 BOOST_AUTO_TEST_CASE(signet_parse_tests)
@@ -142,11 +184,11 @@ BOOST_AUTO_TEST_CASE(test_assumeutxo)
     }
 
     const auto out110 = *params->AssumeutxoForHeight(110);
-    BOOST_CHECK_EQUAL(out110.hash_serialized.ToString(), "6657b736d4fe4db0cbc796789e812d5dba7f5c143764b1b6905612f1830609d1");
+    BOOST_CHECK_EQUAL(out110.hash_serialized.ToString(), "c950aed8c7505345aebcf5ee14cd9dc5aa5ac646fff448df1a483081389c52c5");
     BOOST_CHECK_EQUAL(out110.nChainTx, 111U);
 
-    const auto out110_2 = *params->AssumeutxoForBlockhash(uint256S("0x696e92821f65549c7ee134edceeeeaaa4105647a3c4fd9f298c0aec0ab50425c"));
-    BOOST_CHECK_EQUAL(out110_2.hash_serialized.ToString(), "6657b736d4fe4db0cbc796789e812d5dba7f5c143764b1b6905612f1830609d1");
+    const auto out110_2 = *params->AssumeutxoForBlockhash(uint256S("0x7cb4f03028e6a21ce492a8a443c221b72a1a0ed8f5f9358a2910189540b53128"));
+    BOOST_CHECK_EQUAL(out110_2.hash_serialized.ToString(), "c950aed8c7505345aebcf5ee14cd9dc5aa5ac646fff448df1a483081389c52c5");
     BOOST_CHECK_EQUAL(out110_2.nChainTx, 111U);
 }
 

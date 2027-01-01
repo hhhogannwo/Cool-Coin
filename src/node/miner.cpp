@@ -1,3 +1,4 @@
+#include <consensus/hybrid_chainstate_commit.h>
 // Copyright (c) 2009-2026 Satoshi Nakamoto
 // Copyright (c) 2009-2026 The CoolCoin developers
 // Distributed under the MIT software license, see the accompanying
@@ -155,6 +156,64 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     coinbaseTx.vout.resize(1);
     coinbaseTx.vout[0].scriptPubKey = scriptPubKeyIn;
     coinbaseTx.vout[0].nValue = nFees + GetBlockSubsidy(nHeight, chainparams.GetConsensus());
+
+    if (chainparams.GetConsensus().IsHybridActive(nHeight)) {
+        using namespace Consensus::Hybrid;
+
+        HeightStakeSnapshot previous;
+        SubsidySplit split;
+        ValidatorPaymentPlan plan;
+
+        // Persist the legacy parent before hybrid activation.
+        if (!chainparams.GetConsensus().IsHybridActive(nHeight - 1)) {
+            m_chainstate.ForceFlushStateToDisk();
+        }
+
+        if (!LoadHybridMiningSnapshot(
+                m_chainstate.CoinsDB(),
+                chainparams.GetConsensus(),
+                pindexPrev->GetBlockHash(),
+                nHeight,
+                previous)) {
+            throw std::runtime_error(
+                "Hybrid mining parent state unavailable");
+        }
+
+        if (!BuildHybridRewardPlan(
+                chainparams.GetConsensus(),
+                nHeight, previous, split, plan)) {
+            throw std::runtime_error(
+                "Failed to construct hybrid reward plan");
+        }
+
+        if (nFees < 0 ||
+            nFees > MAX_MONEY - split.total) {
+            throw std::runtime_error(
+                "Invalid hybrid mining fees");
+        }
+
+        coinbaseTx.vout[0].nValue = split.pow + nFees;
+
+        for (const auto& payment : plan.payments) {
+            if (payment.script == scriptPubKeyIn) {
+                throw std::runtime_error(
+                    "Use a mining address distinct from validator payout addresses");
+            }
+
+            coinbaseTx.vout.emplace_back(
+                payment.amount, payment.script);
+        }
+
+        if (!CheckHybridBlockRewards(
+                chainparams.GetConsensus(),
+                nHeight,
+                previous,
+                CTransaction(coinbaseTx),
+                nFees)) {
+            throw std::runtime_error(
+                "Constructed hybrid coinbase failed reward validation");
+        }
+    }
     coinbaseTx.vin[0].scriptSig = CScript() << nHeight << OP_0;
     pblock->vtx[0] = MakeTransactionRef(std::move(coinbaseTx));
     pblocktemplate->vchCoinbaseCommitment = m_chainstate.m_chainman.GenerateCoinbaseCommitment(*pblock, pindexPrev);
@@ -213,6 +272,14 @@ bool BlockAssembler::TestPackage(uint64_t packageSize, int64_t packageSigOpsCost
 bool BlockAssembler::TestPackageTransactions(const CTxMemPool::setEntries& package) const
 {
     for (CTxMemPool::txiter it : package) {
+        // Before Cool Chain SegWit activation, never put witness-bearing
+        // transactions into a block template. They may remain in the
+        // mempool until activation.
+        if (nHeight < chainparams.GetConsensus().SegwitHeight &&
+            it->GetTx().HasWitness()) {
+            return false;
+        }
+
         if (!IsFinalTx(it->GetTx(), nHeight, m_lock_time_cutoff)) {
             return false;
         }
@@ -299,6 +366,120 @@ void BlockAssembler::addPackageTxs(const CTxMemPool& mempool, int& nPackagesSele
     indexed_modified_transaction_set mapModifiedTx;
     // Keep track of entries that failed inclusion, to avoid duplicate work
     std::set<Txid> failedTx;
+
+    using namespace Consensus::Hybrid;
+
+    const auto& hybrid_params = chainparams.GetConsensus();
+    const bool hybrid_active = hybrid_params.IsHybridActive(nHeight);
+    const auto* hybrid_tip = m_chainstate.m_chain.Tip();
+
+    HeightStakeSnapshot hybrid_previous;
+    HeightStakeLedger hybrid_ledger;
+
+    std::set<StakeOutpoint> selected_bonds;
+    std::set<StakeOutpoint> selected_spends;
+    std::vector<CTransactionRef> selected_intents;
+
+    if (hybrid_active) {
+        if (!LoadHybridMiningSnapshot(
+                m_chainstate.CoinsDB(),
+                hybrid_params,
+                hybrid_tip->GetBlockHash(),
+                nHeight,
+                hybrid_previous) ||
+            (hybrid_previous.initialized &&
+             !hybrid_ledger.Restore(hybrid_previous))) {
+            throw std::runtime_error(
+                "Hybrid transaction selection state unavailable");
+        }
+    }
+
+    auto check_hybrid_package =
+        [&](const CTxMemPool::setEntries& package) -> bool {
+
+        if (!hybrid_active)
+            return true;
+
+        std::set<StakeOutpoint> bonds;
+        std::set<StakeOutpoint> spends;
+        std::vector<CTransactionRef> intents;
+
+        for (const auto& entry : package) {
+            const auto& tx = entry->GetSharedTx();
+
+            StakeEnvelope intent;
+            const auto result = ScanStakeIntent(*tx, intent);
+
+            if (result == StakeIntentScanResult::INVALID)
+                return false;
+
+            if (result == StakeIntentScanResult::ONE) {
+                intents.push_back(tx);
+
+                if (intent.intent == StakeIntent::BOND &&
+                    !bonds.insert(intent.outpoint).second)
+                    return false;
+            }
+
+            for (const auto& input : tx->vin) {
+                StakeOutpoint outpoint{
+                    input.prevout.hash.ToUint256(),
+                    input.prevout.n};
+
+                spends.insert(outpoint);
+
+                if (selected_bonds.count(outpoint))
+                    return false;
+
+                if (result == StakeIntentScanResult::NONE &&
+                    hybrid_ledger.IsLocked(outpoint))
+                    return false;
+            }
+        }
+
+        for (const auto& bond : bonds) {
+            if (selected_bonds.count(bond) ||
+                selected_spends.count(bond) ||
+                spends.count(bond))
+                return false;
+        }
+
+        if (!intents.empty()) {
+            CBlock candidate;
+            candidate.hashPrevBlock = hybrid_tip->GetBlockHash();
+            candidate.vtx = selected_intents;
+
+            candidate.vtx.insert(
+                candidate.vtx.end(),
+                intents.begin(), intents.end());
+
+            candidate.hashMerkleRoot =
+                candidate.vtx.back()->GetHash().ToUint256();
+
+            HybridDBTransition transition;
+
+            if (!BuildAuthenticatedBlockDBTransition(
+                    hybrid_params,
+                    candidate,
+                    m_chainstate.CoinsTip(),
+                    hybrid_params.hashGenesisBlock,
+                    nHeight - 1,
+                    nHeight,
+                    hybrid_previous,
+                    transition))
+                return false;
+        }
+
+        selected_bonds.insert(bonds.begin(), bonds.end());
+        selected_spends.insert(spends.begin(), spends.end());
+
+        selected_intents.insert(
+            selected_intents.end(),
+            intents.begin(), intents.end());
+
+        return true;
+    };
+
 
     CTxMemPool::indexed_transaction_set::index<ancestor_score>::type::iterator mi = mempool.mapTx.get<ancestor_score>().begin();
     CTxMemPool::txiter iter;
@@ -401,7 +582,7 @@ void BlockAssembler::addPackageTxs(const CTxMemPool& mempool, int& nPackagesSele
         ancestors.insert(iter);
 
         // Test if all tx's are Final
-        if (!TestPackageTransactions(ancestors)) {
+        if (!TestPackageTransactions(ancestors) || !check_hybrid_package(ancestors)) {
             if (fUsingModified) {
                 mapModifiedTx.get<ancestor_score>().erase(modit);
                 failedTx.insert(iter->GetSharedTx()->GetHash());

@@ -61,6 +61,14 @@ public:
      */
     void Initialize(const EllSwiftPubKey& their_pubkey, bool initiator, bool self_decrypt = false) noexcept;
 
+    // Explicit network magic for protocol test vectors.
+    void InitializeForNetwork(
+        const EllSwiftPubKey& their_pubkey,
+        bool initiator,
+        bool self_decrypt,
+        const std::array<unsigned char, 4>& message_header) noexcept;
+
+
     /** Determine whether this cipher is fully initialized. */
     explicit operator bool() const noexcept { return m_send_l_cipher.has_value(); }
 

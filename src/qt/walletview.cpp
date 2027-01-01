@@ -1,3 +1,11 @@
+
+#include <QWidget>
+#include <QLabel>
+#include <QVBoxLayout>
+#include <QPushButton>
+#include <QTimer>
+#include <univalue.h>
+#include <interfaces/node.h>
 // Copyright (c) 2011-2022 The CoolCoin developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -68,6 +76,88 @@ WalletView::WalletView(WalletModel* wallet_model, const PlatformStyle* _platform
 
     usedReceivingAddressesPage = new AddressBookPage(platformStyle, AddressBookPage::ForEditing, AddressBookPage::ReceivingTab, this);
     usedReceivingAddressesPage->setModel(walletModel->getAddressTableModel());
+
+
+    miningPage = new QWidget(this);
+    auto* miningLayout = new QVBoxLayout(miningPage);
+    auto* miningTitle = new QLabel(tr("Galactic Mining"));
+    miningTitle->setStyleSheet("font-size: 24px; font-weight: bold;");
+    miningLayout->addWidget(miningTitle);
+
+    auto* miningStats = new QLabel(tr("Waiting for node information"));
+    miningStats->setWordWrap(true);
+    miningLayout->addWidget(miningStats);
+    miningLayout->addStretch();
+
+    stakingPage = new QWidget(this);
+    auto* stakingLayout = new QVBoxLayout(stakingPage);
+    auto* stakingTitle = new QLabel(tr("Galactic Staking"));
+    stakingTitle->setStyleSheet("font-size: 24px; font-weight: bold;");
+    stakingLayout->addWidget(stakingTitle);
+
+    auto* stakingStatus = new QLabel(tr("Waiting for node information"));
+    stakingLayout->addWidget(stakingStatus);
+
+    stakingLayout->addWidget(new QLabel(tr("Minimum stake: 1,000 COOL")));
+    stakingLayout->addWidget(new QLabel(tr("Staking confirmations: 100 blocks")));
+    stakingLayout->addWidget(new QLabel(tr("Withdrawal period: 144 blocks")));
+
+    for (const auto& label : {tr("Stake COOL"),
+                              tr("Unstake COOL"),
+                              tr("Withdraw COOL")}) {
+        auto* button = new QPushButton(label);
+        button->setEnabled(false);
+        button->setToolTip(tr("Wallet staking integration pending"));
+        stakingLayout->addWidget(button);
+    }
+
+    stakingLayout->addStretch();
+
+    const QString galacticStyle =
+        "QWidget { background-color: #081224; color: #e2e8f0; }"
+        "QPushButton { border: 1px solid #22c55e; padding: 12px;"
+        "border-radius: 8px; }"
+        "QPushButton:disabled { color: #64748b; border-color: #334155; }";
+
+    miningPage->setStyleSheet(galacticStyle);
+    stakingPage->setStyleSheet(galacticStyle);
+
+    auto* refreshTimer = new QTimer(this);
+
+    connect(refreshTimer, &QTimer::timeout, this,
+        [this, miningStats, stakingStatus] {
+            if (!clientModel)
+                return;
+
+            try {
+                auto& node = clientModel->node();
+
+                const UniValue mining = node.executeRpc(
+                    "getmininginfo", UniValue(UniValue::VARR), "");
+
+                const UniValue chain = node.executeRpc(
+                    "getblockchaininfo", UniValue(UniValue::VARR), "");
+
+                miningStats->setText(
+                    tr("Block height: %1\\nDifficulty: %2\\nNetwork hash rate: %3 H/s")
+                    .arg(QString::fromStdString(mining["blocks"].write()))
+                    .arg(QString::fromStdString(mining["difficulty"].write()))
+                    .arg(QString::fromStdString(mining["networkhashps"].write())));
+
+                stakingStatus->setText(
+                    tr("Network: %1 | Block height: %2")
+                    .arg(QString::fromStdString(chain["chain"].get_str()))
+                    .arg(QString::fromStdString(chain["blocks"].write())));
+            } catch (...) {
+                miningStats->setText(tr("Node statistics unavailable"));
+                stakingStatus->setText(tr("Node statistics unavailable"));
+            }
+        });
+
+    refreshTimer->start(5000);
+
+    addWidget(miningPage);
+    addWidget(stakingPage);
 
     addWidget(overviewPage);
     addWidget(transactionsPage);
@@ -146,6 +236,16 @@ void WalletView::processNewTransaction(const QModelIndex& parent, int start, int
 void WalletView::gotoOverviewPage()
 {
     setCurrentWidget(overviewPage);
+}
+
+void WalletView::gotoMiningPage()
+{
+    setCurrentWidget(miningPage);
+}
+
+void WalletView::gotoStakingPage()
+{
+    setCurrentWidget(stakingPage);
 }
 
 void WalletView::gotoHistoryPage()

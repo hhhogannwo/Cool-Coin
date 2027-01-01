@@ -5,6 +5,8 @@ on:
   push:
     branches:
       - main
+      - build/v27.3.4
+      - prepare/v27.3.3-rc4-windows
     tags:
       - "v*"
 
@@ -45,6 +47,10 @@ jobs:
             mingw-w64-ucrt-x86_64-zeromq
             mingw-w64-ucrt-x86_64-sqlite3
             mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-libsodium
+            patch
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-curl
 
       - name: Build and package
         run: |
@@ -60,6 +66,10 @@ jobs:
           test -f windows/build-windows.sh
           chmod +x windows/build-windows.sh
           bash windows/build-windows.sh
+
+      - name: Native Windows wallet integration test
+        shell: pwsh
+        run: ./windows/test-windows-runtime.ps1
 
       - name: Upload Windows package
         uses: actions/upload-artifact@v4

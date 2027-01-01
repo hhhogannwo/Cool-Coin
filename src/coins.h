@@ -169,6 +169,10 @@ private:
 };
 
 /** Abstract view on the open txout dataset. */
+namespace Consensus::Hybrid {
+struct HybridDBTransition;
+}
+
 class CCoinsView
 {
 public:
@@ -192,6 +196,11 @@ public:
 
     //! Do a bulk modification (multiple Coin changes + BestBlock change).
     //! The passed mapCoins can be modified.
+    // Unsupported views reject atomic hybrid writes.
+    virtual bool BatchWriteHybrid(
+        CCoinsMap& mapCoins,
+        const Consensus::Hybrid::HybridDBTransition& transition);
+
     virtual bool BatchWrite(CCoinsMap &mapCoins, const uint256 &hashBlock, bool erase = true);
 
     //! Get a cursor to iterate over the whole state
@@ -225,6 +234,7 @@ public:
 
 
 /** CCoinsView that adds a memory cache for transactions to another CCoinsView */
+
 class CCoinsViewCache : public CCoinsViewBacked
 {
 private:
@@ -249,6 +259,13 @@ public:
      * By deleting the copy constructor, we prevent accidentally using it when one intends to create a cache on top of a base cache.
      */
     CCoinsViewCache(const CCoinsViewCache &) = delete;
+
+    // Verify the cache directly references the intended view.
+    bool HasDirectBackingView(const CCoinsView& view) const
+    {
+        return base == &view;
+    }
+
 
     // Standard CCoinsView methods
     bool GetCoin(const COutPoint &outpoint, Coin &coin) const override;
@@ -308,6 +325,11 @@ public:
      * If false is returned, the state of this cache (and its backing view) will be undefined.
      */
     bool Flush();
+
+    // Experimental atomic hybrid database flush.
+    bool FlushHybrid(
+        const Consensus::Hybrid::HybridDBTransition& transition);
+
 
     /**
      * Push the modifications applied to this cache to its base while retaining
@@ -375,7 +397,19 @@ const Coin& AccessByTxid(const CCoinsViewCache& cache, const Txid& txid);
 class CCoinsViewErrorCatcher final : public CCoinsViewBacked
 {
 public:
+
+    bool HasDirectDatabase(const CCoinsView& view) const
+    {
+        return base == &view;
+    }
+
+
     explicit CCoinsViewErrorCatcher(CCoinsView* view) : CCoinsViewBacked(view) {}
+
+    bool BatchWriteHybrid(
+        CCoinsMap& mapCoins,
+        const Consensus::Hybrid::HybridDBTransition& transition) override;
+
 
     void AddReadErrCallback(std::function<void()> f) {
         m_err_callbacks.emplace_back(std::move(f));

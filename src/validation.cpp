@@ -1,3 +1,5 @@
+#include <consensus/hybrid_recovery_content.h>
+#include <consensus/hybrid_chainstate_commit.h>
 // Copyright (c) 2009-2026 Satoshi Nakamoto
 // Copyright (c) 2009-2026 The CoolCoin developers
 // Distributed under the MIT software license, see the accompanying
@@ -8,6 +10,7 @@
 #endif
 
 #include <validation.h>
+#include <consensus/hybrid_db_journal.h>
 
 #include <arith_uint256.h>
 #include <chain.h>
@@ -15,6 +18,7 @@
 #include <clientversion.h>
 #include <consensus/amount.h>
 #include <consensus/consensus.h>
+#include <consensus/hybrid_recovery_history.h>
 #include <consensus/merkle.h>
 #include <consensus/tx_check.h>
 #include <consensus/tx_verify.h>
@@ -723,9 +727,18 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     if (tx.IsCoinBase())
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "coinbase");
 
+    const auto& hybrid_params =
+        m_active_chainstate.m_chainman.GetConsensus();
+
+    const int hybrid_parent_height =
+        m_active_chainstate.m_chain.Height();
+
+    const bool hybrid_active =
+        hybrid_params.IsHybridActive(hybrid_parent_height + 1);
+
     // Rather not work on nonstandard transactions (unless -testnet/-regtest)
     std::string reason;
-    if (m_pool.m_require_standard && !IsStandardTx(tx, m_pool.m_max_datacarrier_bytes, m_pool.m_permit_bare_multisig, m_pool.m_dust_relay_feerate, reason)) {
+    if (m_pool.m_require_standard && !IsStandardTx(tx, m_pool.m_max_datacarrier_bytes, m_pool.m_permit_bare_multisig, m_pool.m_dust_relay_feerate, reason, hybrid_active)) {
         return state.Invalid(TxValidationResult::TX_NOT_STANDARD, reason);
     }
 
@@ -886,6 +899,48 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     // blocks and transactions in a package. Package transactions will be checked using package
     // feerate later.
     if (!bypass_limits && !args.m_package_feerates && !CheckFeeRate(ws.m_vsize, ws.m_modified_fees, state)) return false;
+
+    if (hybrid_active) {
+        using namespace Consensus::Hybrid;
+
+        const auto* tip = m_active_chainstate.m_chain.Tip();
+
+        HeightStakeSnapshot previous;
+
+        if (!LoadHybridMiningSnapshot(
+                m_active_chainstate.CoinsDB(),
+                hybrid_params,
+                tip->GetBlockHash(),
+                hybrid_parent_height + 1,
+                previous)) {
+            return state.Invalid(
+                TxValidationResult::TX_MEMPOOL_POLICY,
+                "hybrid-parent-state-unavailable");
+        }
+
+        // Validate against confirmed parent state only.
+        // This temporary candidate is never committed to disk.
+        CBlock candidate;
+        candidate.hashPrevBlock = tip->GetBlockHash();
+        candidate.hashMerkleRoot = tx.GetHash().ToUint256();
+        candidate.vtx.push_back(ptx);
+
+        HybridDBTransition transition;
+
+        if (!BuildAuthenticatedBlockDBTransition(
+                hybrid_params,
+                candidate,
+                m_active_chainstate.CoinsTip(),
+                hybrid_params.hashGenesisBlock,
+                hybrid_parent_height,
+                hybrid_parent_height + 1,
+                previous,
+                transition)) {
+            return state.Invalid(
+                TxValidationResult::TX_MEMPOOL_POLICY,
+                "invalid-hybrid-stake-authorization");
+        }
+    }
 
     ws.m_iters_conflicting = m_pool.GetIterSet(ws.m_conflicts);
 
@@ -2187,7 +2242,8 @@ static int64_t num_blocks_total = 0;
  *  Validity checks that depend on the UTXO set are also done; ConnectBlock()
  *  can fail if those validity checks fail (among other reasons). */
 bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, CBlockIndex* pindex,
-                               CCoinsViewCache& view, bool fJustCheck)
+                               CCoinsViewCache& view, bool fJustCheck,
+                               Consensus::Hybrid::HeightStakeSnapshot* verification_stake)
 {
     AssertLockHeld(cs_main);
     assert(pindex);
@@ -2198,6 +2254,8 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
 
     const auto time_start{SteadyClock::now()};
     const CChainParams& params{m_chainman.GetParams()};
+
+
 
     // Check it again in case a previous version let a bad block in
     // NOTE: We don't currently (re-)invoke ContextualCheckBlock() or
@@ -2225,6 +2283,51 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
     // verify that the view's current state corresponds to the previous block
     uint256 hashPrevBlock = pindex->pprev == nullptr ? uint256() : pindex->pprev->GetBlockHash();
     assert(hashPrevBlock == view.GetBestBlock());
+
+
+
+    Consensus::Hybrid::HybridDBTransition reward_transition;
+
+    if (params.GetConsensus().IsHybridActive(pindex->nHeight)) {
+        using namespace Consensus::Hybrid;
+
+        HeightStakeSnapshot previous;
+
+        if (verification_stake) {
+            previous = *verification_stake;
+        } else {
+            if (CoinsDB().GetBestBlock() != hashPrevBlock ||
+                !LoadHybridMiningSnapshot(
+                    CoinsDB(), params.GetConsensus(),
+                    hashPrevBlock, pindex->nHeight,
+                    previous)) {
+                return state.Error(
+                    "Hybrid reward parent state unavailable");
+            }
+        }
+
+        HeightStakeLedger trusted_ledger;
+
+        if (!CheckHybridDBConsistency(
+                params.GetConsensus(), previous,
+                hashPrevBlock, pindex->nHeight - 1) ||
+            (previous.initialized &&
+             !trusted_ledger.Restore(previous))) {
+            return state.Error(
+                "Invalid local hybrid parent state");
+        }
+
+        if (!BuildAuthenticatedBlockDBTransition(
+                params.GetConsensus(), block, view,
+                params.GetConsensus().hashGenesisBlock,
+                pindex->nHeight - 1,
+                pindex->nHeight,
+                previous, reward_transition)) {
+            return state.Invalid(
+                BlockValidationResult::BLOCK_CONSENSUS,
+                "bad-hybrid-stake-authorization");
+        }
+    }
 
     num_blocks_total++;
 
@@ -2466,6 +2569,21 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
              Ticks<SecondsDouble>(time_connect),
              Ticks<MillisecondsDouble>(time_connect) / num_blocks_total);
 
+
+    // Validate rewards against the prepared parent state.
+    if (params.GetConsensus().IsHybridActive(pindex->nHeight)) {
+        if (!Consensus::Hybrid::CheckHybridBlockRewards(
+                params.GetConsensus(),
+                pindex->nHeight,
+                reward_transition.previous,
+                *block.vtx[0],
+                nFees)) {
+            return state.Invalid(
+                BlockValidationResult::BLOCK_CONSENSUS,
+                "bad-hybrid-coinbase-rewards");
+        }
+    }
+
     CAmount blockReward = nFees + GetBlockSubsidy(pindex->nHeight, params.GetConsensus());
     if (block.vtx[0]->GetValueOut() > blockReward) {
         LogPrintf("ERROR: ConnectBlock(): coinbase pays too much (actual=%d vs limit=%d)\n", block.vtx[0]->GetValueOut(), blockReward);
@@ -2486,6 +2604,15 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
 
     if (fJustCheck)
         return true;
+
+    // Historical verification must not modify block storage.
+    if (verification_stake) {
+        if (params.GetConsensus().IsHybridActive(pindex->nHeight))
+            *verification_stake = reward_transition.next;
+
+        view.SetBestBlock(pindex->GetBlockHash());
+        return true;
+    }
 
     if (!m_blockman.WriteUndoDataForBlock(blockundo, state, *pindex)) {
         return false;
@@ -2649,7 +2776,10 @@ bool Chainstate::FlushStateToDisk(
                 // TODO: Handle return error, or add detailed comment why it is
                 // safe to not return an error upon failure.
                 if (!m_blockman.FlushChainstateBlockFile(m_chain.Height())) {
-                    LogPrintLevel(BCLog::VALIDATION, BCLog::Level::Warning, "%s: Failed to flush block file.\n", __func__);
+                    return FatalError(
+                        m_chainman.GetNotifications(),
+                        state,
+                        "Failed to persist block and undo files");
                 }
             }
 
@@ -2822,6 +2952,28 @@ bool Chainstate::DisconnectTip(BlockValidationState& state, DisconnectedBlockTra
     if (!m_blockman.ReadBlockFromDisk(block, *pindexDelete)) {
         return error("DisconnectTip(): Failed to read block");
     }
+
+    Consensus::Hybrid::HybridDBTransition hybrid_transition;
+
+    if (m_chainman.GetConsensus().IsHybridActive(
+            pindexDelete->nHeight)) {
+
+        if (!FlushStateToDisk(state, FlushStateMode::ALWAYS))
+            return false;
+
+        if (!Consensus::Hybrid::PrepareHybridDisconnect(
+                CoinsDB(),
+                m_chainman.GetConsensus(),
+                pindexDelete->GetBlockHash(),
+                pindexDelete->pprev->GetBlockHash(),
+                pindexDelete->nHeight,
+                hybrid_transition)) {
+            return state.Error(
+                "Failed to prepare hybrid block rollback");
+        }
+
+    }
+
     // Apply the block atomically to the chain state.
     const auto time_start{SteadyClock::now()};
     {
@@ -2829,8 +2981,27 @@ bool Chainstate::DisconnectTip(BlockValidationState& state, DisconnectedBlockTra
         assert(view.GetBestBlock() == pindexDelete->GetBlockHash());
         if (DisconnectBlock(block, pindexDelete, view) != DISCONNECT_OK)
             return error("DisconnectTip(): DisconnectBlock %s failed", pindexDelete->GetBlockHash().ToString());
-        bool flushed = view.Flush();
-        assert(flushed);
+        if (!view.Flush()) {
+            return FatalError(
+                m_chainman.GetNotifications(),
+                state,
+                "Failed to flush disconnected chainstate cache");
+        }
+
+        if (m_chainman.GetConsensus().IsHybridActive(
+                pindexDelete->nHeight)) {
+
+            if (!Consensus::Hybrid::CommitHybridChainstate(
+                    CoinsDB(),
+                    CoinsTip(),
+                    hybrid_transition,
+                    &m_coins_views->m_catcherview)) {
+                return FatalError(
+                    m_chainman.GetNotifications(),
+                    state,
+                    "Failed to commit hybrid rollback");
+            }
+        }
     }
     LogPrint(BCLog::BENCH, "- Disconnect block: %.2fms\n",
              Ticks<MillisecondsDouble>(SteadyClock::now() - time_start));
@@ -2939,6 +3110,20 @@ bool Chainstate::ConnectTip(BlockValidationState& state, CBlockIndex* pindexNew,
         pthisBlock = pblock;
     }
     const CBlock& blockConnecting = *pthisBlock;
+
+    Consensus::Hybrid::HybridDBTransition hybrid_transition;
+
+    if (m_chainman.GetConsensus().IsHybridActive(
+            pindexNew->nHeight)) {
+
+        // Persist the parent before preparing staking changes.
+        if (!FlushStateToDisk(state, FlushStateMode::ALWAYS))
+            return false;
+
+
+    }
+
+
     // Apply the block atomically to the chain state.
     const auto time_2{SteadyClock::now()};
     SteadyClock::time_point time_3;
@@ -2955,6 +3140,21 @@ bool Chainstate::ConnectTip(BlockValidationState& state, CBlockIndex* pindexNew,
                 InvalidBlockFound(pindexNew, state);
             return error("%s: ConnectBlock %s failed, %s", __func__, pindexNew->GetBlockHash().ToString(), state.ToString());
         }
+
+        if (m_chainman.GetConsensus().IsHybridActive(
+                pindexNew->nHeight)) {
+        if (!Consensus::Hybrid::PrepareHybridConnect(
+                CoinsDB(),
+                m_chainman.GetConsensus(),
+                blockConnecting,
+                m_chainman.GetConsensus().hashGenesisBlock,
+                pindexNew->nHeight,
+                hybrid_transition)) {
+            return state.Error(
+                "Failed to prepare hybrid block transition");
+        }
+        }
+
         time_3 = SteadyClock::now();
         time_connect_total += time_3 - time_2;
         assert(num_blocks_total > 0);
@@ -2962,8 +3162,44 @@ bool Chainstate::ConnectTip(BlockValidationState& state, CBlockIndex* pindexNew,
                  Ticks<MillisecondsDouble>(time_3 - time_2),
                  Ticks<SecondsDouble>(time_connect_total),
                  Ticks<MillisecondsDouble>(time_connect_total) / num_blocks_total);
-        bool flushed = view.Flush();
-        assert(flushed);
+        if (!view.Flush()) {
+            return FatalError(
+                m_chainman.GetNotifications(),
+                state,
+                "Failed to flush block chainstate cache");
+        }
+
+        if (m_chainman.GetConsensus().IsHybridActive(
+                pindexNew->nHeight)) {
+
+            if (!m_blockman.FlushChainstateBlockFile(
+                    pindexNew->nHeight)) {
+                return FatalError(
+                    m_chainman.GetNotifications(),
+                    state,
+                    "Failed to persist hybrid block files");
+            }
+
+            // Persist block-index metadata before the
+            // atomic staking and UTXO database commit.
+            if (!m_blockman.WriteBlockIndexDB()) {
+                return FatalError(
+                    m_chainman.GetNotifications(),
+                    state,
+                    "Failed to persist hybrid block index");
+            }
+
+            if (!Consensus::Hybrid::CommitHybridChainstate(
+                    CoinsDB(),
+                    CoinsTip(),
+                    hybrid_transition,
+                    &m_coins_views->m_catcherview)) {
+                return FatalError(
+                    m_chainman.GetNotifications(),
+                    state,
+                    "Failed to commit hybrid chainstate");
+            }
+        }
     }
     const auto time_4{SteadyClock::now()};
     time_flush += time_4 - time_3;
@@ -3853,7 +4089,7 @@ bool HasValidProofOfWork(const std::vector<CBlockHeader>& headers, const Consens
             [&](const auto& header) { return CheckProofOfWork(header.GetHash(), header.nBits, consensusParams);});
 }
 
-bool IsBlockMutated(const CBlock& block, bool check_witness_root)
+bool IsBlockMutated(const CBlock& block, bool check_witness_root, bool check_witness_malleation)
 {
     BlockValidationState state;
     if (!CheckMerkleRoot(block, state)) {
@@ -3876,7 +4112,8 @@ bool IsBlockMutated(const CBlock& block, bool check_witness_root)
         // here as it requires at least 224 bits of work.
     }
 
-    if (!CheckWitnessMalleation(block, check_witness_root, state)) {
+    if (check_witness_malleation &&
+        !CheckWitnessMalleation(block, check_witness_root, state)) {
         LogDebug(BCLog::VALIDATION, "Block mutated: %s\n", state.ToString());
         return true;
     }
@@ -3992,8 +4229,11 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
     // * There must be at least one output whose scriptPubKey is a single 36-byte push, the first 4 bytes of which are
     //   {0xaa, 0x21, 0xa9, 0xed}, and the following 32 bytes are SHA256^2(witness root, witness reserved value). In case there are
     //   multiple, the last one is used.
-    if (!CheckWitnessMalleation(block, DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_SEGWIT), state)) {
-        return false;
+    // Preserve historical CoolCoin witness compatibility.
+    if (nHeight >= 22045) {
+        if (!CheckWitnessMalleation(block, DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_SEGWIT), state)) {
+            return false;
+        }
     }
 
     // After the coinbase witness reserved value and commitment are verified,
@@ -4426,6 +4666,32 @@ VerifyDBResult CVerifyDB::VerifyDB(
     nCheckLevel = std::max(0, std::min(4, nCheckLevel));
     LogPrintf("Verifying last %i blocks at level %i\n", nCheckDepth, nCheckLevel);
     CCoinsViewCache coins(&coinsview);
+
+    using namespace Consensus::Hybrid;
+
+    HeightStakeSnapshot verification_stake;
+    HeightStakeSnapshot original_stake;
+
+    const bool hybrid_tip = consensus_params.IsHybridActive(
+        chainstate.m_chain.Height());
+
+    if (hybrid_tip && nCheckLevel >= 3) {
+        if (chainstate.CoinsDB().HasPendingHybridTransition() ||
+            chainstate.CoinsDB().ReadStakeSnapshot(verification_stake)
+                != HybridStorageReadResult::FOUND ||
+            !CheckHybridDBConsistency(
+                consensus_params,
+                verification_stake,
+                chainstate.m_chain.Tip()->GetBlockHash(),
+                chainstate.m_chain.Height())) {
+            LogPrintf("Verification error: invalid hybrid tip state\n");
+            return VerifyDBResult::CORRUPTED_BLOCK_DB;
+        }
+
+        original_stake = verification_stake;
+    }
+
+
     CBlockIndex* pindex;
     CBlockIndex* pindexFailure = nullptr;
     int nGoodTransactions = 0;
@@ -4483,6 +4749,28 @@ VerifyDBResult CVerifyDB::VerifyDB(
         if (nCheckLevel >= 3) {
             if (curr_coins_usage <= chainstate.m_coinstip_cache_size_bytes) {
                 assert(coins.GetBestBlock() == pindex->GetBlockHash());
+                if (consensus_params.IsHybridActive(pindex->nHeight)) {
+                    HeightBlockUndo stake_undo;
+                    HybridDBTransition rollback;
+
+                    if (chainstate.CoinsDB().ReadStakeUndo(
+                            pindex->GetBlockHash(), stake_undo)
+                            != HybridStorageReadResult::FOUND ||
+                        !BuildHybridRollbackDBTransition(
+                            consensus_params,
+                            pindex->GetBlockHash(),
+                            pindex->pprev->GetBlockHash(),
+                            pindex->nHeight,
+                            verification_stake,
+                            stake_undo,
+                            rollback)) {
+                        LogPrintf("Verification error: invalid hybrid undo\n");
+                        return VerifyDBResult::CORRUPTED_BLOCK_DB;
+                    }
+
+                    verification_stake = rollback.next;
+                }
+
                 DisconnectResult res = chainstate.DisconnectBlock(block, pindex, coins);
                 if (res == DISCONNECT_FAILED) {
                     LogPrintf("Verification error: irrecoverable inconsistency in block data at %d, hash=%s\n", pindex->nHeight, pindex->GetBlockHash().ToString());
@@ -4527,12 +4815,22 @@ VerifyDBResult CVerifyDB::VerifyDB(
                 LogPrintf("Verification error: ReadBlockFromDisk failed at %d, hash=%s\n", pindex->nHeight, pindex->GetBlockHash().ToString());
                 return VerifyDBResult::CORRUPTED_BLOCK_DB;
             }
-            if (!chainstate.ConnectBlock(block, state, pindex, coins)) {
+            if (!chainstate.ConnectBlock(
+                    block, state, pindex, coins,
+                    false, hybrid_tip ? &verification_stake : nullptr)) {
                 LogPrintf("Verification error: found unconnectable block at %d, hash=%s (%s)\n", pindex->nHeight, pindex->GetBlockHash().ToString(), state.ToString());
                 return VerifyDBResult::CORRUPTED_BLOCK_DB;
             }
             if (chainstate.m_chainman.m_interrupt) return VerifyDBResult::INTERRUPTED;
         }
+    }
+
+    if (hybrid_tip && nCheckLevel >= 4 &&
+        !skipped_l3_checks &&
+        !EqualHybridRecoveryContent(
+            verification_stake, original_stake)) {
+        LogPrintf("Verification error: hybrid state replay mismatch\n");
+        return VerifyDBResult::CORRUPTED_BLOCK_DB;
     }
 
     LogPrintf("Verification: No coin database inconsistencies in last %i blocks (%i transactions)\n", block_count, nGoodTransactions);
@@ -4572,12 +4870,129 @@ bool Chainstate::ReplayBlocks()
 {
     LOCK(cs_main);
 
-    CCoinsView& db = this->CoinsDB();
-    CCoinsViewCache cache(&db);
+    CCoinsViewDB& db = this->CoinsDB();
 
-    std::vector<uint256> hashHeads = db.GetHeadBlocks();
-    if (hashHeads.empty()) return true; // We're already in a consistent state.
-    if (hashHeads.size() != 2) return error("ReplayBlocks(): unknown inconsistent state");
+    // Never allow ordinary recovery to bypass a pending
+    // hybrid transition, including malformed journals.
+    if (db.HasPendingHybridTransition()) {
+        Consensus::Hybrid::HybridDBTransition transition;
+
+        if (db.ReadPendingHybridTransition(transition) !=
+            Consensus::Hybrid::HybridStorageReadResult::FOUND) {
+            return error("ReplayBlocks(): invalid hybrid recovery journal");
+        }
+
+        uint256 recovery_best;
+        std::vector<uint256> recovery_heads;
+
+        if (!db.ReadRecoveryMarkers(
+                recovery_best, recovery_heads)) {
+            return error("ReplayBlocks(): invalid hybrid recovery markers");
+        }
+
+        if (!Consensus::Hybrid::CheckHybridJournalRecovery(
+                transition, recovery_best, recovery_heads)) {
+            return error("ReplayBlocks(): hybrid journal marker mismatch");
+        }
+
+        // Require independently validated blockchain history.
+        const auto old_entry =
+            m_blockman.m_block_index.find(transition.old_tip);
+
+        const auto new_entry =
+            m_blockman.m_block_index.find(transition.new_tip);
+
+        if (old_entry == m_blockman.m_block_index.end() ||
+            new_entry == m_blockman.m_block_index.end()) {
+            return error("ReplayBlocks(): unknown hybrid recovery block");
+        }
+
+        if (!Consensus::Hybrid::CheckHybridRecoveryUndoPath(
+                m_chainman.GetParams().GetConsensus(),
+                transition,
+                &old_entry->second,
+                &new_entry->second)) {
+            return error("ReplayBlocks(): invalid hybrid recovery history");
+        }
+
+        // The production writer journals first, then commits all UTXOs
+        // and staking records in one atomic batch. Only single-block
+        // transitions are emitted by ConnectTip and DisconnectTip.
+        using namespace Consensus::Hybrid;
+        const auto& params = m_chainman.GetConsensus();
+        auto* old_index = &old_entry->second;
+        auto* new_index = &new_entry->second;
+        HeightStakeSnapshot previous;
+        const auto stored = db.ReadStakeSnapshot(previous);
+        if (stored != (transition.previous.initialized
+                ? HybridStorageReadResult::FOUND
+                : HybridStorageReadResult::MISSING) ||
+            !EqualHybridRecoveryContent(previous, transition.previous)) {
+            return error("ReplayBlocks(): recovery parent snapshot mismatch");
+        }
+
+        CCoinsViewCache cache(&db);
+        cache.SetBestBlock(transition.old_tip);
+        HybridDBTransition authenticated;
+        BlockValidationState state;
+        CBlock block;
+        if (new_index->pprev == old_index) {
+            if (!new_index->IsValid(BLOCK_VALID_SCRIPTS) ||
+                !m_blockman.ReadBlockFromDisk(block, *new_index) ||
+                !BuildAuthenticatedBlockDBTransition(
+                    params, block, cache, params.hashGenesisBlock,
+                    old_index->nHeight, new_index->nHeight,
+                    previous, authenticated) ||
+                !EqualHybridRecoveryContent(authenticated, transition) ||
+                !ConnectBlock(block, state, new_index, cache, false, &previous) ||
+                !EqualHybridRecoveryContent(previous, transition.next)) {
+                return error("ReplayBlocks(): hybrid connect authentication failed");
+            }
+        } else if (old_index->pprev == new_index) {
+            HeightBlockUndo undo;
+            if (!old_index->IsValid(BLOCK_VALID_SCRIPTS) ||
+                db.ReadStakeUndo(transition.old_tip, undo) != HybridStorageReadResult::FOUND ||
+                !BuildHybridRollbackDBTransition(
+                    params, transition.old_tip, transition.new_tip,
+                    old_index->nHeight, previous, undo, authenticated) ||
+                !EqualHybridRecoveryContent(authenticated, transition) ||
+                !m_blockman.ReadBlockFromDisk(block, *old_index) ||
+                DisconnectBlock(block, old_index, cache) != DISCONNECT_OK) {
+                return error("ReplayBlocks(): hybrid rollback authentication failed");
+            }
+            // Independently reconstruct the removed staking transition
+            // using the restored parent UTXOs and compare its undo.
+            HybridDBTransition forward;
+            if (!BuildAuthenticatedBlockDBTransition(
+                    params, block, cache, params.hashGenesisBlock,
+                    new_index->nHeight, old_index->nHeight,
+                    authenticated.next, forward) ||
+                !EqualHybridRecoveryContent(forward.next, previous) ||
+                forward.added_undo.size() != 1 ||
+                !EqualHybridRecoveryContent(forward.added_undo.front(), undo)) {
+                return error("ReplayBlocks(): hybrid rollback replay mismatch");
+            }
+        } else {
+            return error("ReplayBlocks(): unsupported hybrid recovery path");
+        }
+        if (cache.GetBestBlock() != transition.new_tip ||
+            !cache.FlushHybrid(authenticated)) {
+            return error("ReplayBlocks(): hybrid recovery commit failed");
+        }
+        LogPrintf("Completed atomic hybrid recovery\n");
+        return true;
+    }
+
+    uint256 best_block;
+    std::vector<uint256> hashHeads;
+
+    if (!db.ReadRecoveryMarkers(best_block, hashHeads)) {
+        return error("ReplayBlocks(): invalid database recovery markers");
+    }
+
+    if (hashHeads.empty()) return true;
+
+    CCoinsViewCache cache(&db);
 
     m_chainman.GetNotifications().progress(_("Replaying blocks…"), 0, false);
     LogPrintf("Replaying blocks\n");
@@ -4631,7 +5046,10 @@ bool Chainstate::ReplayBlocks()
     }
 
     cache.SetBestBlock(pindexNew->GetBlockHash());
-    cache.Flush();
+
+    if (!cache.Flush()) {
+        return error("ReplayBlocks(): database recovery flush failed");
+    }
     m_chainman.GetNotifications().progress(bilingual_str{}, 100, false);
     return true;
 }

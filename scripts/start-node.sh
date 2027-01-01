@@ -26,9 +26,8 @@ ensure_wallet
 echo "coolwallet is active."
 
 for peer in \
-    "10.0.0.26:6464" \
-    "10.0.0.37:6464" \
-    "10.0.0.106:6464"
+    "pool.cool-coin.us.com:6464" \
+    "70.187.121.249:6464"
 do
     cli addnode "$peer" add >/dev/null 2>&1 || true
 done

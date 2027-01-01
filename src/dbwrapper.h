@@ -18,6 +18,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 static const size_t DBWRAPPER_PREALLOC_KEY_SIZE = 64;
@@ -234,6 +235,40 @@ public:
         } catch (const std::exception&) {
             return false;
         }
+        return true;
+    }
+
+    // Strict reader for security-sensitive database records.
+    // Reject trailing bytes and preserve output on decoding failure.
+    template <typename K, typename V>
+    bool ReadExact(const K& key, V& value) const
+    {
+        DataStream ssKey{};
+        ssKey.reserve(DBWRAPPER_PREALLOC_KEY_SIZE);
+        ssKey << key;
+
+        std::optional<std::string> strValue{ReadImpl(ssKey)};
+
+        if (!strValue) {
+            return false;
+        }
+
+        try {
+            DataStream ssValue{MakeByteSpan(*strValue)};
+            ssValue.Xor(obfuscate_key);
+
+            V candidate{};
+            ssValue >> candidate;
+
+            if (!ssValue.empty()) {
+                return false;
+            }
+
+            value = std::move(candidate);
+        } catch (const std::exception&) {
+            return false;
+        }
+
         return true;
     }
 

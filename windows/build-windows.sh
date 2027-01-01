@@ -4,7 +4,7 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST="$ROOT/dist"
 STAGE="$DIST/CoolWallet-Windows-x86_64"
-GUI_SRC="$ROOT/CoolWallet-v2"
+GUI_SRC="$ROOT/contrib/galactic-wallet"
 GUI_BUILD="$GUI_SRC/build-windows"
 
 rm -rf "$DIST" "$GUI_BUILD"
@@ -45,7 +45,38 @@ echo "CLI source: $CLI"
 cp -f "$DAEMON" "$STAGE/bin/coolcoind.exe"
 cp -f "$CLI" "$STAGE/bin/coolcoin-cli.exe"
 
+
+echo "== Building native Windows CPUminer =="
+
+MATERIALS="$ROOT/contrib/galactic/miner-release-materials"
+ARCHIVE="$MATERIALS/sources/cpuminer-2.5.1-8da0556cec32.tar.gz"
+
+printf '%s  %s\n' \
+88f855cfc8c4f6f55f7f1aa1522e27606be0a57060ffb319c9f9f7e05cf7a711 \
+"$ARCHIVE" | sha256sum -c -
+
+MINER_WORK=$(mktemp -d "$DIST/miner-src.XXXXXX")
+tar -xzf "$ARCHIVE" -C "$MINER_WORK"
+
+(
+  cd "$MINER_WORK/cpuminer-2.5.1-8da0556cec32"
+  patch -p1 < "$ROOT/windows/cpuminer-pkgconfig.patch"
+  bash autogen.sh
+  ./configure CFLAGS="-O3 -std=gnu11"
+  make -j2
+)
+
+cp "$MINER_WORK/cpuminer-2.5.1-8da0556cec32/minerd.exe" \
+   "$STAGE/bin/minerd.exe"
+
+mkdir -p "$STAGE/miner-source"
+cp "$ARCHIVE" "$STAGE/miner-source/"
+cp "$ROOT/windows/cpuminer-pkgconfig.patch" "$STAGE/miner-source/"
+cp -a "$MATERIALS/licenses/cpuminer" "$STAGE/miner-source/"
+cp "$ROOT/windows/build-windows.sh" "$STAGE/miner-source/"
+
 echo "== Building CoolWallet GUI =="
+
 
 [[ -f "$GUI_SRC/CMakeLists.txt" ]] || {
   echo "ERROR: Expected GUI source at $GUI_SRC"
@@ -62,6 +93,10 @@ GUI="$(find "$GUI_BUILD" -type f -name 'CoolWallet.exe' | head -n1 || true)"
 [[ -f "$GUI" ]] || { echo "ERROR: CoolWallet.exe not found"; exit 1; }
 
 cp -f "$GUI" "$STAGE/CoolWallet.exe"
+mkdir -p "$STAGE/styles" "$STAGE/icons"
+cp -f "$GUI_SRC/icons/CoolCoin-Icon.png" "$STAGE/icons/"
+cp -f "$GUI_SRC/icons/CoolCoin.ico" "$STAGE/icons/"
+cp -f "$GUI_SRC/styles/galactic.qss" "$STAGE/styles/"
 
 echo "== Installing Qt ANGLE runtime =="
 pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-angleproject
@@ -95,9 +130,11 @@ WINDEPLOYQT="$(command -v windeployqt-qt5.exe 2>/dev/null || true)"
   --compiler-runtime \
   "$STAGE/CoolWallet.exe"
 
-cp -f "$ROOT/windows/START-COOLWALLET.bat" "$STAGE/START-COOLWALLET.bat"
-cp -f "$ROOT/windows/STOP-COOLWALLET.bat" "$STAGE/STOP-COOLWALLET.bat"
+sed 's/\r$//; s/$/\r/' "$ROOT/windows/START-COOLWALLET.bat" > "$STAGE/START-COOLWALLET.bat"
+sed 's/\r$//; s/$/\r/' "$ROOT/windows/STOP-COOLWALLET.bat" > "$STAGE/STOP-COOLWALLET.bat"
 cp -f "$ROOT/windows/README-WINDOWS.txt" "$STAGE/README-WINDOWS.txt"
+cp -f "$ROOT/COPYING" "$STAGE/COPYING"
+git -C "$ROOT" rev-parse HEAD > "$STAGE/SOURCE-COMMIT"
 
 cat > "$STAGE/data/coolcoin.conf" <<'EOF'
 server=1
@@ -110,12 +147,46 @@ rpcbind=127.0.0.1
 rpcallowip=127.0.0.1
 rpcport=6463
 port=6464
-addnode=10.0.0.26:6464
-addnode=10.0.0.37:6464
-addnode=10.0.0.106:6464
+addnode=pool.cool-coin.us.com:6464
+addnode=70.187.121.249:6464
 EOF
 
+
+echo "== Collecting native Windows runtime DLLs =="
+
+copy_dlls() {
+    local dest="$1"
+    shift
+    local -a queue=("$@")
+    local -A seen=()
+    local f dll key i
+
+    for ((i=0; i<${#queue[@]}; i++)); do
+        f="${queue[$i]}"
+        while IFS= read -r dll; do
+            key="${dll,,}"
+            [[ ${seen[$key]+yes} ]] && continue
+            seen[$key]=1
+
+            if [[ -f "/ucrt64/bin/$dll" ]]; then
+                cp -f "/ucrt64/bin/$dll" "$dest/"
+                queue+=("$dest/$dll")
+            fi
+        done < <(objdump -p "$f" | awk '/DLL Name:/ {print $3}')
+    done
+}
+
+copy_dlls "$STAGE/bin" \
+  "$STAGE/bin/coolcoind.exe" \
+  "$STAGE/bin/coolcoin-cli.exe" \
+  "$STAGE/bin/minerd.exe"
+
+"$STAGE/bin/coolcoind.exe" --version
+"$STAGE/bin/coolcoin-cli.exe" --version
+"$STAGE/bin/minerd.exe" --version
+
 echo "== Validating Windows binaries =="
+
 
 for f in \
   "$STAGE/CoolWallet.exe" \

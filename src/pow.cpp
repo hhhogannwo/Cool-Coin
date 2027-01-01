@@ -10,6 +10,36 @@
 #include <primitives/block.h>
 #include <uint256.h>
 
+
+// Exact intermediate arithmetic without 256-bit overflow.
+static arith_uint256 ScaleHybridTarget(
+    const arith_uint256& target,
+    int64_t actual,
+    int64_t expected,
+    const arith_uint256& limit)
+{
+    assert(actual > 0 && expected > 0);
+
+    const arith_uint256 divisor(expected);
+    const arith_uint256 multiplier(actual);
+
+    const arith_uint256 quotient = target / divisor;
+    const arith_uint256 remainder =
+        target - quotient * divisor;
+
+    if (quotient > limit / multiplier)
+        return limit;
+
+    const arith_uint256 whole = quotient * multiplier;
+    const arith_uint256 fraction =
+        (remainder * multiplier) / divisor;
+
+    if (fraction > limit - whole)
+        return limit;
+
+    return whole + fraction;
+}
+
 unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader *pblock, const Consensus::Params& params)
 {
     assert(pindexLast != nullptr);
@@ -62,8 +92,14 @@ unsigned int CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nF
     const arith_uint256 bnPowLimit = UintToArith256(params.powLimit);
     arith_uint256 bnNew;
     bnNew.SetCompact(pindexLast->nBits);
-    bnNew *= nActualTimespan;
-    bnNew /= params.nPowTargetTimespan;
+    if (params.signet_blocks || params.IsHybridActive(pindexLast->nHeight + 1)) {
+        bnNew = ScaleHybridTarget(
+            bnNew, nActualTimespan,
+            params.nPowTargetTimespan, bnPowLimit);
+    } else {
+        bnNew *= nActualTimespan;
+        bnNew /= params.nPowTargetTimespan;
+    }
 
     if (bnNew > bnPowLimit)
         bnNew = bnPowLimit;
@@ -85,11 +121,27 @@ bool PermittedDifficultyTransition(const Consensus::Params& params, int64_t heig
         arith_uint256 observed_new_target;
         observed_new_target.SetCompact(new_nbits);
 
+        // Cool Coin started at a near-maximum target, where the legacy retarget
+        // multiplication wraps around 256 bits (first at height 2016). The
+        // bounds below are meaningless there, so leave such headers to full
+        // validation. This is only a pre-check, not a consensus rule.
+        if (!params.signet_blocks && !params.IsHybridActive(height)) {
+            arith_uint256 old_target;
+            old_target.SetCompact(old_nbits);
+            if (old_target > ~arith_uint256{} / arith_uint256(largest_timespan)) return true;
+        }
+
         // Calculate the largest difficulty value possible:
         arith_uint256 largest_difficulty_target;
         largest_difficulty_target.SetCompact(old_nbits);
-        largest_difficulty_target *= largest_timespan;
-        largest_difficulty_target /= params.nPowTargetTimespan;
+        if (params.signet_blocks || params.IsHybridActive(height)) {
+            largest_difficulty_target = ScaleHybridTarget(
+                largest_difficulty_target, largest_timespan,
+                params.nPowTargetTimespan, pow_limit);
+        } else {
+            largest_difficulty_target *= largest_timespan;
+            largest_difficulty_target /= params.nPowTargetTimespan;
+        }
 
         if (largest_difficulty_target > pow_limit) {
             largest_difficulty_target = pow_limit;
@@ -104,8 +156,14 @@ bool PermittedDifficultyTransition(const Consensus::Params& params, int64_t heig
         // Calculate the smallest difficulty value possible:
         arith_uint256 smallest_difficulty_target;
         smallest_difficulty_target.SetCompact(old_nbits);
-        smallest_difficulty_target *= smallest_timespan;
-        smallest_difficulty_target /= params.nPowTargetTimespan;
+        if (params.signet_blocks || params.IsHybridActive(height)) {
+            smallest_difficulty_target = ScaleHybridTarget(
+                smallest_difficulty_target, smallest_timespan,
+                params.nPowTargetTimespan, pow_limit);
+        } else {
+            smallest_difficulty_target *= smallest_timespan;
+            smallest_difficulty_target /= params.nPowTargetTimespan;
+        }
 
         if (smallest_difficulty_target > pow_limit) {
             smallest_difficulty_target = pow_limit;

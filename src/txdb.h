@@ -7,6 +7,8 @@
 #define BITCOIN_TXDB_H
 
 #include <coins.h>
+#include <consensus/hybrid_chainstate_storage.h>
+#include <consensus/hybrid_db_transition.h>
 #include <dbwrapper.h>
 #include <kernel/cs_main.h>
 #include <sync.h>
@@ -63,6 +65,48 @@ public:
     bool HaveCoin(const COutPoint &outpoint) const override;
     uint256 GetBestBlock() const override;
     std::vector<uint256> GetHeadBlocks() const override;
+
+    bool HasPendingHybridTransition() const;
+
+    // Experimental hybrid transition persistence.
+    // Requires authenticated block history and exclusive database access.
+    bool BeginStakeTransition(
+        const Consensus::Hybrid::HybridDBTransition& transition);
+
+    // Stage completion in the final shared UTXO database batch.
+    // Caller must authenticate history and hold exclusive access.
+    bool StageStakeTransitionCompletion(
+        CDBBatch& batch,
+        const Consensus::Hybrid::HybridDBTransition& transition) const;
+
+
+
+    Consensus::Hybrid::HybridStorageReadResult
+    ReadPendingHybridTransition(
+        Consensus::Hybrid::HybridDBTransition& transition) const;
+
+
+    // Experimental recovery marker validation.
+    // Distinguishes missing records from malformed records.
+    bool ReadRecoveryMarkers(
+        uint256& best_block,
+        std::vector<uint256>& heads) const;
+
+
+    // Experimental read-only hybrid chainstate access.
+    Consensus::Hybrid::HybridStorageReadResult ReadStakeSnapshot(
+        Consensus::Hybrid::HeightStakeSnapshot& snapshot) const;
+
+    Consensus::Hybrid::HybridStorageReadResult ReadStakeUndo(
+        const uint256& block,
+        Consensus::Hybrid::HeightBlockUndo& undo) const;
+
+    // Experimental atomic hybrid chainstate write.
+    // Requires authenticated history and exclusive access.
+    bool BatchWriteHybrid(
+        CCoinsMap& mapCoins,
+        const Consensus::Hybrid::HybridDBTransition& transition) override;
+
     bool BatchWrite(CCoinsMap &mapCoins, const uint256 &hashBlock, bool erase = true) override;
     std::unique_ptr<CCoinsViewCursor> Cursor() const override;
 

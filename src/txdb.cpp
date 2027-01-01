@@ -4,8 +4,10 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <txdb.h>
+#include <consensus/hybrid_utxo_journal.h>
 
 #include <coins.h>
+#include <consensus/hybrid_db_journal.h>
 #include <dbwrapper.h>
 #include <logging.h>
 #include <primitives/transaction.h>
@@ -89,22 +91,34 @@ std::vector<uint256> CCoinsViewDB::GetHeadBlocks() const {
 }
 
 bool CCoinsViewDB::BatchWrite(CCoinsMap &mapCoins, const uint256 &hashBlock, bool erase) {
+
+    // Experimental hybrid safety barrier.
+    // Ordinary UTXO writes must not bypass pending staking recovery.
+    if (m_db->Exists(Consensus::Hybrid::DB_HYBRID_TRANSITION)) {
+        LogPrintf("Pending hybrid recovery journal blocks ordinary UTXO writes.\n");
+        return false;
+    }
+
     CDBBatch batch(*m_db);
     size_t count = 0;
     size_t changed = 0;
     assert(!hashBlock.IsNull());
 
-    uint256 old_tip = GetBestBlock();
-    if (old_tip.IsNull()) {
-        // We may be in the middle of replaying.
-        std::vector<uint256> old_heads = GetHeadBlocks();
-        if (old_heads.size() == 2) {
-            if (old_heads[0] != hashBlock) {
-                LogPrintLevel(BCLog::COINDB, BCLog::Level::Error, "The coins database detected an inconsistent state, likely due to a previous crash or shutdown. You will need to restart bitcoind with the -reindex-chainstate or -reindex configuration option.\n");
-            }
-            assert(old_heads[0] == hashBlock);
-            old_tip = old_heads[1];
+    uint256 old_tip;
+    std::vector<uint256> old_heads;
+
+    if (!ReadRecoveryMarkers(old_tip, old_heads)) {
+        LogPrintf("Invalid UTXO database recovery markers.\n");
+        return false;
+    }
+
+    if (!old_heads.empty()) {
+        if (old_heads[0] != hashBlock) {
+            LogPrintf("UTXO recovery target mismatch.\n");
+            return false;
         }
+
+        old_tip = old_heads[1];
     }
 
     // In the first batch, mark the database as being in the middle of a
@@ -127,7 +141,10 @@ bool CCoinsViewDB::BatchWrite(CCoinsMap &mapCoins, const uint256 &hashBlock, boo
         it = erase ? mapCoins.erase(it) : std::next(it);
         if (batch.SizeEstimate() > m_options.batch_write_bytes) {
             LogPrint(BCLog::COINDB, "Writing partial batch of %.2f MiB\n", batch.SizeEstimate() * (1.0 / 1048576.0));
-            m_db->WriteBatch(batch);
+            if (!m_db->WriteBatch(batch)) {
+                LogPrintf("Partial UTXO database write failed.\n");
+                return false;
+            }
             batch.Clear();
             if (m_options.simulate_crash_ratio) {
                 static FastRandomContext rng;
@@ -225,4 +242,126 @@ void CCoinsViewDBCursor::Next()
     } else {
         keyTmp.first = entry.key;
     }
+}
+
+
+// Experimental hybrid database readers.
+// These do not activate staking consensus.
+Consensus::Hybrid::HybridStorageReadResult
+CCoinsViewDB::ReadStakeSnapshot(
+    Consensus::Hybrid::HeightStakeSnapshot& snapshot) const
+{
+    return Consensus::Hybrid::ReadHybridSnapshot(
+        *m_db, snapshot);
+}
+
+Consensus::Hybrid::HybridStorageReadResult
+CCoinsViewDB::ReadStakeUndo(
+    const uint256& block,
+    Consensus::Hybrid::HeightBlockUndo& undo) const
+{
+    return Consensus::Hybrid::ReadHybridUndo(
+        *m_db, block, undo);
+}
+
+
+// Experimental read-only recovery marker validation.
+bool CCoinsViewDB::ReadRecoveryMarkers(
+    uint256& best_block,
+    std::vector<uint256>& heads) const
+{
+    uint256 candidate_best;
+    std::vector<uint256> candidate_heads;
+
+    const bool has_best = m_db->Exists(DB_BEST_BLOCK);
+    const bool has_heads = m_db->Exists(DB_HEAD_BLOCKS);
+
+    if (has_best && has_heads)
+        return false;
+
+    if (has_best) {
+        if (!m_db->ReadExact(DB_BEST_BLOCK, candidate_best) ||
+            candidate_best.IsNull())
+            return false;
+    }
+
+    if (has_heads) {
+        if (!m_db->ReadExact(DB_HEAD_BLOCKS, candidate_heads))
+            return false;
+
+        if (candidate_heads.size() != 2 ||
+            candidate_heads[0].IsNull() ||
+            candidate_heads[0] == candidate_heads[1])
+            return false;
+    }
+
+    best_block = candidate_best;
+    heads = std::move(candidate_heads);
+
+    return true;
+}
+
+bool CCoinsViewDB::HasPendingHybridTransition() const
+{
+    return m_db->Exists(
+        Consensus::Hybrid::DB_HYBRID_TRANSITION);
+}
+
+Consensus::Hybrid::HybridStorageReadResult
+CCoinsViewDB::ReadPendingHybridTransition(
+    Consensus::Hybrid::HybridDBTransition& transition) const
+{
+    return Consensus::Hybrid::ReadHybridTransition(
+        *m_db, transition);
+}
+
+bool CCoinsViewDB::BeginStakeTransition(
+    const Consensus::Hybrid::HybridDBTransition& transition)
+{
+    return Consensus::Hybrid::BeginHybridUTXOTransition(
+        *m_db, transition);
+}
+
+bool CCoinsViewDB::StageStakeTransitionCompletion(
+    CDBBatch& batch,
+    const Consensus::Hybrid::HybridDBTransition& transition) const
+{
+    return Consensus::Hybrid::StageHybridUTXOCompletion(
+        *m_db, batch, transition);
+}
+
+bool CCoinsViewDB::BatchWriteHybrid(
+    CCoinsMap& mapCoins,
+    const Consensus::Hybrid::HybridDBTransition& transition)
+{
+    CDBBatch batch(*m_db);
+
+    // Verify the pending journal and stage staking completion.
+    if (!StageStakeTransitionCompletion(batch, transition))
+        return false;
+
+    // Include all dirty UTXO changes in the same atomic batch.
+    for (const auto& item : mapCoins) {
+        if (!(item.second.flags & CCoinsCacheEntry::DIRTY))
+            continue;
+
+        CoinEntry entry(&item.first);
+
+        if (item.second.coin.IsSpent())
+            batch.Erase(entry);
+        else
+            batch.Write(entry, item.second.coin);
+    }
+
+    // Bound the experimental single-batch implementation.
+    if (batch.SizeEstimate() > m_options.batch_write_bytes)
+        return false;
+
+    // Commit synchronously before clearing cached changes.
+    if (!m_db->WriteBatch(batch, true))
+        return false;
+
+    mapCoins.clear();
+
+    return true;
 }

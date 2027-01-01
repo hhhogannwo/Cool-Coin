@@ -281,7 +281,7 @@
 #define PACKAGE_TARNAME "bitcoin"
 
 /* Define to the home page for this package. */
-#define PACKAGE_URL "https://www.Cool-Coin.org"
+#define PACKAGE_URL "https://cool-coin.us.com"
 
 /* Define to the version of this package. */
 #define PACKAGE_VERSION "27.1.0"
