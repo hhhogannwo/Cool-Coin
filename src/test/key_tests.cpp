@@ -1533,7 +1533,7 @@ BOOST_AUTO_TEST_CASE(hybrid_embedded_bond_proof)
 
     const uint256 digest = BondTransactionDigest(
         CTransaction(mtx), intent, pub, genesis, nonce,
-        3000 * COIN, 200);
+        3000 * COIN, STAKE_DIGEST_HEIGHT);
 
     BOOST_REQUIRE(owner.Sign(digest, proof.signature));
 
@@ -7825,7 +7825,7 @@ BOOST_FIXTURE_TEST_CASE(hybrid_embedded_exit_security, BasicTestingSetup)
         CTransaction(tx).GetHash().ToUint256(),
         intent.validator_id.GetHex(),
         intent.outpoint,
-        201,
+        STAKE_DIGEST_HEIGHT,
         proof.nonce);
 
     BOOST_REQUIRE(owner.Sign(
@@ -9204,25 +9204,11 @@ BOOST_AUTO_TEST_CASE(hybrid_integrated_reward_security)
     params.nHybridActivationHeight = 50000;
     params.nSubsidyHalvingInterval = 500000;
 
-    HeightStakeSnapshot previous;
-
-    SubsidySplit split;
-    ValidatorPaymentPlan plan;
-
-    BOOST_CHECK(!BuildHybridRewardPlan(
-        params, 49999, previous, split, plan));
-
-    BOOST_REQUIRE(BuildHybridRewardPlan(
-        params, 50000, previous, split, plan));
+    const auto split = ProposedSubsidySplit(50000, 500000, 50000);
 
     BOOST_CHECK_EQUAL(split.pow, 32 * COIN);
     BOOST_CHECK_EQUAL(split.pos, 32 * COIN);
     BOOST_CHECK_EQUAL(split.total, 64 * COIN);
-
-    BOOST_CHECK(plan.valid);
-    BOOST_CHECK(plan.payments.empty());
-    BOOST_CHECK_EQUAL(plan.distributed, 0);
-    BOOST_CHECK_EQUAL(plan.undistributed, 32 * COIN);
 
     CMutableTransaction tx;
     tx.vin.resize(1);
@@ -9232,29 +9218,30 @@ BOOST_AUTO_TEST_CASE(hybrid_integrated_reward_security)
     tx.vout[0].nValue = 32 * COIN;
 
     BOOST_CHECK(CheckHybridBlockRewards(
-        params, 50000, previous, CTransaction(tx), 0));
+        params, 50000, CTransaction(tx), 0));
 
     tx.vout[0].nValue = 64 * COIN;
 
     BOOST_CHECK(!CheckHybridBlockRewards(
-        params, 50000, previous, CTransaction(tx), 0));
+        params, 50000, CTransaction(tx), 0));
 
     tx.vout[0].nValue = 33 * COIN;
 
     BOOST_CHECK(CheckHybridBlockRewards(
-        params, 50000, previous,
+        params, 50000,
         CTransaction(tx), COIN));
 
     BOOST_CHECK(!CheckHybridBlockRewards(
-        params, 50000, previous,
+        params, 50000,
         CTransaction(tx), 0));
 
     BOOST_CHECK(!CheckHybridBlockRewards(
-        params, 50000, previous,
+        params, 50000,
         CTransaction(tx), -1));
 
-    BOOST_CHECK(!BuildHybridRewardPlan(
-        params, 50001, previous, split, plan));
+    // Not applicable before activation.
+    BOOST_CHECK(!CheckHybridBlockRewards(
+        params, 49999, CTransaction(tx), COIN));
 
     const auto halved = ProposedSubsidySplit(
         500000, 500000, 50000);
@@ -9339,20 +9326,10 @@ BOOST_AUTO_TEST_CASE(hybrid_mining_snapshot_security)
         db, params, wrong, 50001, snapshot));
 
     BOOST_CHECK(snapshot.tip == block);
-
-    SubsidySplit split;
-    ValidatorPaymentPlan plan;
-
-    BOOST_REQUIRE(BuildHybridRewardPlan(
-        params, 50001, snapshot, split, plan));
-
-    BOOST_CHECK_EQUAL(split.pow, 32 * COIN);
-    BOOST_CHECK_EQUAL(split.pos, 32 * COIN);
-    BOOST_CHECK(plan.valid);
 }
 
 
-BOOST_AUTO_TEST_CASE(hybrid_active_validator_reward_security)
+BOOST_AUTO_TEST_CASE(hybrid_accrued_reward_security)
 {
     using namespace Consensus::Hybrid;
 
@@ -9360,150 +9337,76 @@ BOOST_AUTO_TEST_CASE(hybrid_active_validator_reward_security)
     params.nHybridActivationHeight = 50000;
     params.nSubsidyHalvingInterval = 500000;
 
+    const std::string alice(40, 'a');
+    const std::string bob(40, 'b');
+    const auto make_bond = [](const std::string& owner, const char* txid, CAmount amount) {
+        StakeEvent bond{};
+        bond.type = StakeEventType::BOND;
+        bond.validator = owner;
+        bond.outpoint.txid.SetHex(txid);
+        bond.committed = amount;
+        return bond;
+    };
+    const auto first = make_bond(alice, "a1", 1000 * COIN);
+    const auto second = make_bond(bob, "b1", 3000 * COIN);
+
     HeightStakeLedger ledger;
-
-    uint256 first;
-    uint256 funding;
-
-    first.SetHex("615001");
-    funding.SetHex("615002");
-
-    const std::string validator =
-        "0000000000000000000000000000000000615003";
-
-    StakeEvent bond{};
-    bond.type = StakeEventType::BOND;
-    bond.validator = validator;
-    bond.outpoint = StakeOutpoint{funding, 0};
-    bond.committed = 1000 * COIN;
-
     HeightBlockUndo undo;
-
-    BOOST_REQUIRE(ledger.Apply(
-        uint256{}, first, 50000, {bond}, undo));
-
-    BOOST_CHECK(ledger.IsLocked(bond.outpoint));
-
-    SubsidySplit split;
-    ValidatorPaymentPlan plan;
-
-    BOOST_REQUIRE(BuildHybridRewardPlan(
-        params, 50001, ledger.Snapshot(), split, plan));
-
-    BOOST_CHECK(plan.payments.empty());
-
-    uint256 tip = first;
-
-    const uint32_t eligible =
-        50000 + PROPOSED_MIN_CONFIRMATIONS;
-
-    for (uint32_t height = 50001;
-         height <= eligible;
-         ++height) {
-
+    uint256 tip;
+    tip.SetHex("49999");
+    uint32_t height = 50000;
+    const auto apply = [&](const std::vector<StakeEvent>& events) {
         uint256 next;
         next.SetHex(std::to_string(height));
-
-        BOOST_REQUIRE(ledger.Apply(
-            tip, next, height, {}, undo));
-
+        const auto before = ledger.Snapshot();
+        HeightStakeLedger updated;
+        if (before.initialized && !updated.Restore(before)) return false;
+        if (!ApplyHybridTransition(params, updated, tip, height - 1, tip, next, height, events, undo)) return false;
+        ledger = updated;
+        // Undoing a block restores the exact previous rewards.
+        HeightStakeLedger reverted = updated;
+        if (before.initialized && !reverted.Disconnect(undo)) return false;
+        if (before.initialized) {
+            BOOST_CHECK_EQUAL(reverted.Records().size(), before.bonds.size());
+            for (const auto& [id, bond] : before.bonds) {
+                BOOST_CHECK_EQUAL(reverted.Records().at(id).accrued, bond.accrued);
+            }
+        }
         tip = next;
+        ++height;
+        return true;
+    };
+    const auto accrued = [&](const std::string& id) { return ledger.Records().at(id).accrued; };
+
+    BOOST_REQUIRE(apply({first, second}));
+    while (!ledger.IsBonded(alice)) {
+        BOOST_CHECK_EQUAL(accrued(alice), 0);
+        BOOST_REQUIRE(apply({}));
     }
 
-    BOOST_CHECK(ledger.IsBonded(validator));
+    // Becoming eligible does not pay for the same block.
+    BOOST_CHECK_EQUAL(accrued(alice), 0);
+    BOOST_REQUIRE(apply({}));
+    BOOST_CHECK_EQUAL(accrued(alice), 8 * COIN);
+    BOOST_CHECK_EQUAL(accrued(bob), 24 * COIN);
 
-    const auto snapshot = ledger.Snapshot();
-    const int height = eligible + 1;
+    // The block that stops a stake still pays it; later ones do not.
+    auto exit = first;
+    exit.type = StakeEventType::EXIT;
+    BOOST_REQUIRE(apply({exit}));
+    BOOST_CHECK_EQUAL(accrued(alice), 16 * COIN);
+    BOOST_REQUIRE(apply({}));
+    BOOST_CHECK_EQUAL(accrued(alice), 16 * COIN);
+    BOOST_CHECK_EQUAL(accrued(bob), (48 + 32) * COIN);
 
-    BOOST_REQUIRE(BuildHybridRewardPlan(
-        params, height, snapshot, split, plan));
-
-    BOOST_REQUIRE(plan.valid);
-    BOOST_REQUIRE_EQUAL(plan.payments.size(), 1);
-
-    BOOST_CHECK_EQUAL(split.pow, 32 * COIN);
-    BOOST_CHECK_EQUAL(split.pos, 32 * COIN);
-    BOOST_CHECK_EQUAL(plan.distributed, 32 * COIN);
-    BOOST_CHECK_EQUAL(plan.undistributed, 0);
-    BOOST_CHECK_EQUAL(plan.payments[0].amount, 32 * COIN);
-
-    CScript expected_script;
-
-    BOOST_REQUIRE(ValidatorPayoutScript(
-        validator, expected_script));
-
-    BOOST_CHECK(plan.payments[0].script == expected_script);
-
-    CMutableTransaction tx;
-
-    tx.vin.resize(1);
-    tx.vout.emplace_back(
-        32 * COIN, CScript() << OP_TRUE);
-
-    tx.vout.emplace_back(
-        plan.payments[0].amount,
-        plan.payments[0].script);
-
-    BOOST_CHECK(CheckHybridBlockRewards(
-        params, height, snapshot,
-        CTransaction(tx), 0));
-
-    // Reject an underpaid validator.
-    auto invalid = tx;
-    invalid.vout[1].nValue -= 1;
-
-    BOOST_CHECK(!CheckHybridBlockRewards(
-        params, height, snapshot,
-        CTransaction(invalid), 0));
-
-    // Reject an overpaid validator.
-    invalid = tx;
-    invalid.vout[1].nValue += 1;
-
-    BOOST_CHECK(!CheckHybridBlockRewards(
-        params, height, snapshot,
-        CTransaction(invalid), 0));
-
-    // Reject missing validator payment.
-    invalid = tx;
-    invalid.vout.pop_back();
-
-    BOOST_CHECK(!CheckHybridBlockRewards(
-        params, height, snapshot,
-        CTransaction(invalid), 0));
-
-    // Reject redirecting the validator reward.
-    invalid = tx;
-    invalid.vout[1].scriptPubKey =
-        CScript() << OP_FALSE;
-
-    BOOST_CHECK(!CheckHybridBlockRewards(
-        params, height, snapshot,
-        CTransaction(invalid), 0));
-
-    // Reject duplicate validator payments.
-    invalid = tx;
-    invalid.vout.push_back(tx.vout[1]);
-
-    BOOST_CHECK(!CheckHybridBlockRewards(
-        params, height, snapshot,
-        CTransaction(invalid), 0));
-
-    // Reject excess miner subsidy.
-    invalid = tx;
-    invalid.vout[0].nValue += 1;
-
-    BOOST_CHECK(!CheckHybridBlockRewards(
-        params, height, snapshot,
-        CTransaction(invalid), 0));
-
-    // Permit legitimate transaction fees.
-    auto with_fees = tx;
-    with_fees.vout[0].nValue += COIN;
-
-    BOOST_CHECK(CheckHybridBlockRewards(
-        params, height, snapshot,
-        CTransaction(with_fees), COIN));
+    // Corrupt stored rewards are refused.
+    auto snapshot = ledger.Snapshot();
+    HeightStakeLedger restored;
+    BOOST_CHECK(restored.Restore(snapshot));
+    snapshot.bonds.at(alice).accrued = -1;
+    BOOST_CHECK(!restored.Restore(snapshot));
+    snapshot.bonds.at(alice).accrued = MAX_MONEY + 1;
+    BOOST_CHECK(!restored.Restore(snapshot));
 }
 
 
@@ -9590,7 +9493,7 @@ BOOST_FIXTURE_TEST_CASE(
     const auto digest = BondTransactionDigest(
         CTransaction(registration),
         intent, pub, genesis, nonce,
-        collateral, 50000);
+        collateral, STAKE_DIGEST_HEIGHT);
 
     BOOST_REQUIRE(owner.Sign(
         digest, proof.signature));
@@ -9632,8 +9535,9 @@ BOOST_FIXTURE_TEST_CASE(
         CTransaction(modified),
         view, genesis, 49999, 50000));
 
-    // Reject a registration replay at another height.
-    BOOST_CHECK(!PreflightEmbeddedBondTransaction(
+    // A request stays valid if other blocks arrive before it is mined. It can't
+    // be replayed, because its fee input can only be spent once.
+    BOOST_CHECK(PreflightEmbeddedBondTransaction(
         CTransaction(registration),
         view, genesis, 50000, 50001));
 
@@ -9706,28 +9610,12 @@ BOOST_FIXTURE_TEST_CASE(
 
     BOOST_CHECK(ledger.IsBonded(keyhash.GetHex()));
 
-    SubsidySplit split;
-    ValidatorPaymentPlan plan;
-
-    BOOST_REQUIRE(BuildHybridRewardPlan(
-        params, eligible + 1,
-        ledger.Snapshot(), split, plan));
-
-    BOOST_REQUIRE_EQUAL(plan.payments.size(), 1);
-    BOOST_CHECK_EQUAL(plan.distributed, 32 * COIN);
-    BOOST_CHECK_EQUAL(plan.payments[0].amount, 32 * COIN);
-
-    // Validator payments must return to the collateral owner.
-    BOOST_CHECK(plan.payments[0].script == collateral_script);
-
-    coinbase.vout.emplace_back(
-        plan.payments[0].amount,
-        plan.payments[0].script);
-
+    // Miners cannot take the staking share, even when stakes exist.
     BOOST_CHECK(CheckHybridBlockRewards(
-        params, eligible + 1,
-        ledger.Snapshot(),
-        CTransaction(coinbase), 0));
+        params, eligible + 1, CTransaction(coinbase), 0));
+    coinbase.vout[0].nValue += 1;
+    BOOST_CHECK(!CheckHybridBlockRewards(
+        params, eligible + 1, CTransaction(coinbase), 0));
 }
 
 BOOST_AUTO_TEST_CASE(hybrid_cache_flush_security)

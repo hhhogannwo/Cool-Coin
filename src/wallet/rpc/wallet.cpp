@@ -879,6 +879,13 @@ RPCHelpMan signrawtransactionwithwallet();
 // signmessage
 RPCHelpMan signmessage();
 
+// staking
+RPCHelpMan preparestake();
+RPCHelpMan startstake();
+RPCHelpMan stopstake();
+RPCHelpMan withdrawstake();
+RPCHelpMan liststakes();
+
 // transactions
 RPCHelpMan listreceivedbyaddress();
 RPCHelpMan listreceivedbylabel();
@@ -943,6 +950,11 @@ Span<const CRPCCommand> GetWalletRPCCommands()
         {"wallet", &send},
         {"wallet", &sendmany},
         {"wallet", &sendtoaddress},
+        {"wallet", &preparestake},
+        {"wallet", &startstake},
+        {"wallet", &stopstake},
+        {"wallet", &withdrawstake},
+        {"wallet", &liststakes},
         {"wallet", &sethdseed},
         {"wallet", &setlabel},
         {"wallet", &settxfee},

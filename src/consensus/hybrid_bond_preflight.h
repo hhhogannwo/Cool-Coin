@@ -69,7 +69,7 @@ inline bool PreflightEmbeddedBondTransaction(
     uint256 digest;
     if (!EmbeddedBondTransactionDigest(
             tx, intent, proof.owner, chain_genesis, proof.nonce,
-            evidence.amount, candidate_height, digest))
+            evidence.amount, STAKE_DIGEST_HEIGHT, digest))
         return false;
 
     return VerifyBondIntentOwnerDigest(

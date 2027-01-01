@@ -2204,6 +2204,19 @@ SigningResult CWallet::SignMessage(const std::string& message, const PKHash& pkh
     return SigningResult::PRIVATE_KEY_NOT_AVAILABLE;
 }
 
+SigningResult CWallet::SignStakeDigest(const uint256& digest, const WitnessV0KeyHash& owner, CPubKey& pubkey, std::vector<unsigned char>& sig) const
+{
+    SignatureData sigdata;
+    const CScript script = GetScriptForDestination(owner);
+    for (const auto& [id, spk_man] : m_spk_managers) {
+        if (spk_man->CanProvide(script, sigdata)) {
+            LOCK(cs_wallet);
+            return spk_man->SignStakeDigest(digest, owner, pubkey, sig);
+        }
+    }
+    return SigningResult::PRIVATE_KEY_NOT_AVAILABLE;
+}
+
 OutputType CWallet::TransactionChangeType(const std::optional<OutputType>& change_type, const std::vector<CRecipient>& vecSend) const
 {
     // If -changetype is specified, always use that change type.

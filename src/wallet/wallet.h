@@ -647,6 +647,7 @@ public:
     /** Sign the tx given the input coins and sighash. */
     bool SignTransaction(CMutableTransaction& tx, const std::map<COutPoint, Coin>& coins, int sighash, std::map<int, bilingual_str>& input_errors) const;
     SigningResult SignMessage(const std::string& message, const PKHash& pkhash, std::string& str_sig) const;
+    SigningResult SignStakeDigest(const uint256& digest, const WitnessV0KeyHash& owner, CPubKey& pubkey, std::vector<unsigned char>& sig) const;
 
     /**
      * Fills out a PSBT with information from the wallet. Fills in UTXOs if we have

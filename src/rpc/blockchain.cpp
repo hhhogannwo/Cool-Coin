@@ -12,12 +12,14 @@
 #include <coins.h>
 #include <common/args.h>
 #include <consensus/amount.h>
+#include <consensus/hybrid_chainstate_commit.h>
 #include <consensus/params.h>
 #include <consensus/validation.h>
 #include <core_io.h>
 #include <deploymentinfo.h>
 #include <deploymentstatus.h>
 #include <hash.h>
+#include <key_io.h>
 #include <index/blockfilterindex.h>
 #include <index/coinstatsindex.h>
 #include <kernel/coinstats.h>
@@ -215,6 +217,96 @@ static RPCHelpMan getblockcount()
     ChainstateManager& chainman = EnsureAnyChainman(request.context);
     LOCK(cs_main);
     return chainman.ActiveChain().Height();
+},
+    };
+}
+
+static RPCHelpMan getstakinginfo()
+{
+    return RPCHelpMan{"getstakinginfo",
+        "\nReturns whether staking is active, its rules, and the current stakes.\n",
+        {
+            {"address", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "Only return the stake owned by this address."},
+        },
+        RPCResult{RPCResult::Type::OBJ, "", "", {
+            {RPCResult::Type::BOOL, "active", "Whether staking applies to the next block"},
+            {RPCResult::Type::NUM, "activation_height", "Block where staking starts, or -1 if it is switched off"},
+            {RPCResult::Type::NUM, "height", "Current block height"},
+            {RPCResult::Type::STR_AMOUNT, "minimum_stake", "Smallest amount that can be staked"},
+            {RPCResult::Type::STR_AMOUNT, "maximum_effective_stake", "Amount above which one stake earns no more"},
+            {RPCResult::Type::NUM, "required_confirmations", "Confirmations coins need before they can be staked, and blocks before a stake starts earning"},
+            {RPCResult::Type::NUM, "unstaking_blocks", "Blocks between stopping a stake and withdrawing it"},
+            {RPCResult::Type::STR_AMOUNT, "reward_per_block", "Amount shared by all earning stakes in the next block"},
+            {RPCResult::Type::NUM, "stakers", "Number of stakes"},
+            {RPCResult::Type::STR_AMOUNT, "total_staked", "Total amount staked"},
+            {RPCResult::Type::ARR, "stakes", "", {{RPCResult::Type::OBJ, "", "", {
+                {RPCResult::Type::STR, "address", "Owner address"},
+                {RPCResult::Type::STR_HEX, "txid", "Transaction holding the staked coins"},
+                {RPCResult::Type::NUM, "vout", "Output number"},
+                {RPCResult::Type::STR_AMOUNT, "amount", "Staked amount"},
+                {RPCResult::Type::STR_AMOUNT, "rewards", "Rewards earned, paid when the stake is withdrawn"},
+                {RPCResult::Type::STR, "status", "starting, earning, stopping or withdrawable"},
+                {RPCResult::Type::NUM, "earning_from", "Block when the stake becomes eligible"},
+                {RPCResult::Type::NUM, "withdraw_from", "First block that can withdraw it, or 0 if not stopping"},
+            }}}},
+        }},
+        RPCExamples{HelpExampleCli("getstakinginfo", "") + HelpExampleRpc("getstakinginfo", "")},
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+{
+    using namespace Consensus::Hybrid;
+    uint160 filter;
+    const bool filtered = !request.params[0].isNull();
+    if (filtered) {
+        const auto dest = DecodeDestination(request.params[0].get_str());
+        const auto* owner = std::get_if<WitnessV0KeyHash>(&dest);
+        if (!owner) throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Only native SegWit (bech32) addresses can stake");
+        filter = uint160{*owner};
+    }
+
+    ChainstateManager& chainman = EnsureAnyChainman(request.context);
+    LOCK(cs_main);
+    Chainstate& chainstate = chainman.ActiveChainstate();
+    const auto& params = chainman.GetConsensus();
+    const CBlockIndex* tip = CHECK_NONFATAL(chainstate.m_chain.Tip());
+    const int next_height = tip->nHeight + 1;
+    const bool active = params.IsHybridActive(next_height);
+    HeightStakeSnapshot snapshot;
+    if (active && !LoadHybridMiningSnapshot(chainstate.CoinsDB(), params, tip->GetBlockHash(), next_height, snapshot)) {
+        throw JSONRPCError(RPC_INTERNAL_ERROR, "Staking state unavailable");
+    }
+
+    CAmount total{0};
+    UniValue stakes(UniValue::VARR);
+    for (const auto& [id, bond] : snapshot.bonds) {
+        total += bond.committed;
+        uint160 owner;
+        owner.SetHex(id);
+        if (filtered && owner != filter) continue;
+        UniValue entry(UniValue::VOBJ);
+        entry.pushKV("address", EncodeDestination(WitnessV0KeyHash(owner)));
+        entry.pushKV("txid", bond.outpoint.txid.GetHex());
+        entry.pushKV("vout", bond.outpoint.vout);
+        entry.pushKV("amount", ValueFromAmount(bond.committed));
+        entry.pushKV("rewards", ValueFromAmount(bond.accrued));
+        entry.pushKV("status", StakeStatus(bond, next_height));
+        entry.pushKV("earning_from", bond.eligible_height + 1);
+        entry.pushKV("withdraw_from", bond.withdraw_height);
+        stakes.push_back(entry);
+    }
+
+    UniValue result(UniValue::VOBJ);
+    result.pushKV("active", active);
+    result.pushKV("activation_height", params.nHybridActivationHeight);
+    result.pushKV("height", tip->nHeight);
+    result.pushKV("minimum_stake", ValueFromAmount(MINIMUM_STAKE));
+    result.pushKV("maximum_effective_stake", ValueFromAmount(MAXIMUM_EFFECTIVE_STAKE));
+    result.pushKV("required_confirmations", PROPOSED_MIN_CONFIRMATIONS);
+    result.pushKV("unstaking_blocks", PROPOSED_UNBONDING_BLOCKS);
+    result.pushKV("reward_per_block", ValueFromAmount(active ? ProposedSubsidySplit(next_height, params.nSubsidyHalvingInterval, params.nHybridActivationHeight).pos : 0));
+    result.pushKV("stakers", uint64_t{snapshot.bonds.size()});
+    result.pushKV("total_staked", ValueFromAmount(total));
+    result.pushKV("stakes", stakes);
+    return result;
 },
     };
 }
@@ -2854,6 +2946,7 @@ void RegisterBlockchainRPCCommands(CRPCTable& t)
         {"blockchain", &getblockstats},
         {"blockchain", &getbestblockhash},
         {"blockchain", &getblockcount},
+        {"blockchain", &getstakinginfo},
         {"blockchain", &getblock},
         {"blockchain", &getblockfrompeer},
         {"blockchain", &getblockhash},

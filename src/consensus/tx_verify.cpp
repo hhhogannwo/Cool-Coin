@@ -165,7 +165,7 @@ int64_t GetTransactionSigOpCost(const CTransaction& tx, const CCoinsViewCache& i
     return nSigOps;
 }
 
-bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, const CCoinsViewCache& inputs, int nSpendHeight, CAmount& txfee)
+bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, const CCoinsViewCache& inputs, int nSpendHeight, CAmount& txfee, CAmount stake_credit)
 {
     // are the actual inputs available?
     if (!inputs.HaveInputs(tx)) {
@@ -190,6 +190,13 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, 
         if (!MoneyRange(coin.out.nValue) || !MoneyRange(nValueIn)) {
             return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-inputvalues-outofrange");
         }
+    }
+
+    // Staking rewards released by an authorized withdrawal (see
+    // consensus/hybrid_withdraw_preflight.h). Zero for all other transactions.
+    nValueIn += stake_credit;
+    if (!MoneyRange(stake_credit) || !MoneyRange(nValueIn)) {
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-inputvalues-outofrange");
     }
 
     const CAmount value_out = tx.GetValueOut();

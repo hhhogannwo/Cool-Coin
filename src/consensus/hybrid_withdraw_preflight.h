@@ -48,5 +48,18 @@ inline bool PreflightWithdrawalStructure(const CTransaction& tx,
     return matching_inputs == 1;
 }
 
+// Newly minted reward that a valid WITHDRAW may add to its outputs.
+// Zero for every other transaction.
+inline CAmount StakeWithdrawCredit(const CTransaction& tx,
+                                   const HeightStakeLedger& parent_ledger,
+                                   uint32_t candidate_height)
+{
+    StakeEnvelope envelope;
+    if (ScanStakeIntent(tx, envelope) != StakeIntentScanResult::ONE ||
+        envelope.intent != StakeIntent::WITHDRAW ||
+        !PreflightWithdrawalStructure(tx, parent_ledger, candidate_height)) return 0;
+    return parent_ledger.Records().at(envelope.validator_id.GetHex()).accrued;
+}
+
 } // namespace Consensus::Hybrid
 #endif

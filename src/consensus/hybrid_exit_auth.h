@@ -127,6 +127,38 @@ inline bool VerifyExitIntentOwner(
 }
 
 
+// Digest an EXIT signature must cover: the whole transaction apart from its
+// witnesses and the one output that carries the signature itself.
+inline bool EmbeddedExitDigest(
+    const CTransaction& tx,
+    const StakeEnvelope& intent,
+    const uint256& genesis,
+    const uint256& nonce,
+    uint256& digest)
+{
+    CMutableTransaction unsigned_tx(tx);
+    size_t removed = 0;
+    for (auto it = unsigned_tx.vout.begin(); it != unsigned_tx.vout.end();) {
+        StakeProofCarrier candidate;
+        if (DecodeStakeProofCarrier(it->scriptPubKey, candidate)) {
+            if (it->nValue != 0) return false;
+            it = unsigned_tx.vout.erase(it);
+            ++removed;
+        } else {
+            ++it;
+        }
+    }
+    if (removed != 1) return false;
+    for (auto& input : unsigned_tx.vin) {
+        input.scriptSig.clear();
+        input.scriptWitness.SetNull();
+    }
+    digest = ExitAuthorizationDigest(
+        genesis, CTransaction(unsigned_tx).GetHash().ToUint256(),
+        intent.validator_id.GetHex(), intent.outpoint, STAKE_DIGEST_HEIGHT, nonce);
+    return true;
+}
+
 // Experimental transaction-bound EXIT verification.
 // Requires trusted parent UTXO and staking state.
 inline bool VerifyEmbeddedExitAuthorization(
@@ -154,43 +186,10 @@ inline bool VerifyEmbeddedExitAuthorization(
     if (!ScanStakeProofCarrier(tx, proof))
         return false;
 
-    CMutableTransaction unsigned_tx(tx);
+    uint256 digest;
 
-    size_t removed = 0;
-
-    for (auto it = unsigned_tx.vout.begin();
-         it != unsigned_tx.vout.end();) {
-
-        StakeProofCarrier candidate;
-
-        if (DecodeStakeProofCarrier(
-                it->scriptPubKey, candidate)) {
-
-            if (it->nValue != 0)
-                return false;
-
-            it = unsigned_tx.vout.erase(it);
-            ++removed;
-        } else {
-            ++it;
-        }
-    }
-
-    if (removed != 1)
+    if (!EmbeddedExitDigest(tx, intent, genesis, proof.nonce, digest))
         return false;
-
-    for (auto& input : unsigned_tx.vin) {
-        input.scriptSig.clear();
-        input.scriptWitness.SetNull();
-    }
-
-    const uint256 digest = ExitAuthorizationDigest(
-        genesis,
-        CTransaction(unsigned_tx).GetHash().ToUint256(),
-        intent.validator_id.GetHex(),
-        intent.outpoint,
-        exit_height,
-        proof.nonce);
 
     return VerifyExitIntentOwner(
         view,
