@@ -1,0 +1,14 @@
+--- a/configure.ac
++++ b/configure.ac
+@@ -120,8 +120,9 @@
+ 	JANSSON_LIBS=-ljansson
+ fi
+ 
+-LIBCURL_CHECK_CONFIG(, 7.15.2, ,
+-  [AC_MSG_ERROR([Missing required libcurl >= 7.15.2])])
++PKG_CHECK_MODULES([CURL], [libcurl >= 7.15.2])
++AC_SUBST([LIBCURL], [$CURL_LIBS])
++AC_SUBST([LIBCURL_CPPFLAGS], [$CURL_CFLAGS])
+ 
+ AC_SUBST(JANSSON_LIBS)
+ AC_SUBST(PTHREAD_FLAGS)

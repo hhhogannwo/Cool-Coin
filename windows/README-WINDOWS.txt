@@ -1,28 +1,11 @@
-COOLWALLET FOR WINDOWS x86_64
-================================
+CoolWallet v27.3.3 RC4 — Windows x86-64 testing candidate
 
-START
------
-Double-click START-COOLWALLET.bat.
-
-The launcher starts the daemon, waits for RPC, creates or loads the wallet
-named coolwallet, and starts CoolWallet.exe.
-
-STOP
-----
-Double-click STOP-COOLWALLET.bat.
-
-DATA
-----
-The blockchain and wallet are stored inside the data folder.
-
-SECURITY
---------
-Do not publish a populated data\wallets folder or any wallet.dat file.
-The included configuration contains no RPC username or password and restricts
-RPC to the local machine.
-
-WINDOWS NOTICE
---------------
-Unsigned cryptocurrency software may trigger Microsoft Defender or SmartScreen.
-Verify the SHA-256 checksum before running it.
+Extract the ZIP into a permanent, user-writable folder. Run START-COOLWALLET.bat.
+STOP-COOLWALLET.bat stops the local node. Wallet data is in data/.
+Keep backups. Never extract over an existing wallet or transplant live wallet files.
+The official gold Cool Coin icon, native daemon, CLI, Qt GUI, and CPUminer are included.
+Pool mining requires explicitly selecting a valid payout address. Local solo mining
+requires a compatible external CKPool server on 127.0.0.1:3334; native CKPool
+is not included in this Windows package.
+No mining begins automatically. Independent audit and physical-machine runtime
+and mining validation remain pending. Do not use with real funds.

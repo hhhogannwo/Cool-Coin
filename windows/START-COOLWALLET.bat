@@ -1,69 +1,52 @@
 @echo off
 setlocal EnableExtensions
-
 cd /d "%~dp0"
-
 set "ROOT=%CD%"
 set "DATA=%ROOT%\data"
 set "CONF=%DATA%\coolcoin.conf"
 set "DAEMON=%ROOT%\bin\coolcoind.exe"
 set "CLI=%ROOT%\bin\coolcoin-cli.exe"
 set "GUI=%ROOT%\CoolWallet.exe"
+if not exist "%DAEMON%" goto FAILED
+if not exist "%CLI%" goto FAILED
+if not exist "%GUI%" goto FAILED
+if not exist "%CONF%" goto FAILED
 
-if not exist "%DATA%" mkdir "%DATA%"
-if not exist "%DATA%\wallets" mkdir "%DATA%\wallets"
-
-if not exist "%DAEMON%" (
-  echo ERROR: Missing %DAEMON%
-  pause
-  exit /b 1
-)
-
-if not exist "%CLI%" (
-  echo ERROR: Missing %CLI%
-  pause
-  exit /b 1
-)
-
-if not exist "%GUI%" (
-  echo ERROR: Missing %GUI%
-  pause
-  exit /b 1
-)
-
+"%CLI%" -datadir="%DATA%" -conf="%CONF%" getblockchaininfo >nul 2>&1
+if not errorlevel 1 goto RPC_READY
 echo Starting Cool Coin daemon...
 start "" /b "%DAEMON%" -datadir="%DATA%" -conf="%CONF%" -server=1 -listen=1
-
-echo Waiting for RPC...
 set /a COUNT=0
-
 :WAIT_RPC
 timeout /t 2 /nobreak >nul
 "%CLI%" -datadir="%DATA%" -conf="%CONF%" getblockchaininfo >nul 2>&1
-if %errorlevel%==0 goto RPC_READY
-
+if not errorlevel 1 goto RPC_READY
 set /a COUNT+=1
-if %COUNT% GEQ 45 (
-  echo ERROR: RPC did not become ready.
-  echo Check data\debug.log
-  pause
-  exit /b 1
-)
+if %COUNT% GEQ 45 goto FAILED
 goto WAIT_RPC
 
 :RPC_READY
-echo RPC ready.
-
-"%CLI%" -datadir="%DATA%" -conf="%CONF%" listwallets | findstr /i /c:"coolwallet" >nul
-if errorlevel 1 (
-  echo Loading or creating coolwallet...
-  "%CLI%" -datadir="%DATA%" -conf="%CONF%" loadwallet coolwallet >nul 2>&1
-  if errorlevel 1 (
-    "%CLI%" -datadir="%DATA%" -conf="%CONF%" createwallet coolwallet
-  )
-)
-
-echo Starting CoolWallet...
+"%CLI%" -datadir="%DATA%" -conf="%CONF%" getnetworkinfo | findstr /c:"270303" >nul
+if errorlevel 1 goto FAILED
+"%CLI%" -datadir="%DATA%" -conf="%CONF%" -rpcwallet=coolwallet getwalletinfo >nul 2>&1
+if not errorlevel 1 goto OPEN_GUI
+"%CLI%" -datadir="%DATA%" -conf="%CONF%" loadwallet coolwallet >nul 2>&1
+if not errorlevel 1 goto OPEN_GUI
+rem Never replace an existing wallet that failed to load.
+if exist "%DATA%\wallets\coolwallet" goto FAILED
+if exist "%DATA%\coolwallet" goto FAILED
+"%CLI%" -datadir="%DATA%" -conf="%CONF%" listwalletdir | findstr /i /c:"coolwallet" >nul
+if not errorlevel 1 goto FAILED
+"%CLI%" -datadir="%DATA%" -conf="%CONF%" createwallet coolwallet
+if errorlevel 1 goto FAILED
+:OPEN_GUI
+set "COOLCOIN_CLI=%CLI%"
+set "COOLCOIN_DATADIR=%DATA%"
+set "COOLCOIN_CONF=%CONF%"
+set "COOLCOIN_WALLET=coolwallet"
 start "" "%GUI%"
-
-endlocal
+exit /b 0
+:FAILED
+echo ERROR: Wallet could not start. Confirm the correct node, configuration and wallet. No existing wallet was replaced.
+pause
+exit /b 1
