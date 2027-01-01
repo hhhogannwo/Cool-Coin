@@ -60,9 +60,12 @@ protected:
 #include <QProcess>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QThread>
 
-// The compiled-in fixed seeds are Bitcoin nodes and there are no Cool Coin DNS
-// seeds, so a new install only finds the network through these public peers.
+// Node version this app ships with. Older nodes turn staking on at block 50,000.
+static constexpr int COOL_NODE_VERSION = 270304;
+
+// Public Cool Coin peers, written to new configurations.
 static QStringList macPublicPeers()
 {
     return {QStringLiteral("pool.cool-coin.us.com:6464"), QStringLiteral("70.187.121.249:6464")};
@@ -125,7 +128,19 @@ static bool prepareMacWallet()
             && !run(cli, {"-rpcwait", "-rpcwaittimeout=60", "getnetworkinfo"}, 65000, nullptr)) return false;
         if (!run(cli, {"getnetworkinfo"}, 15000, &result)) return false;
     }
-    if (QJsonDocument::fromJson(result).object().value("version").toInt() != 270303) return false;
+    auto nodeVersion = [&] { return QJsonDocument::fromJson(result).object().value("version").toInt(); };
+    if (nodeVersion() < COOL_NODE_VERSION) {
+        // The node from the previous app version keeps running after an update.
+        // Stop it cleanly and start the bundled one on the same data folder.
+        if (!run(cli, {"stop"}, 30000, nullptr)) return false;
+        bool started = false;
+        for (int i = 0; i < 30 && !started; ++i) {
+            QThread::sleep(2);
+            started = run(daemon, {"-daemonwait"}, 120000, nullptr);
+        }
+        if (!started || !run(cli, {"getnetworkinfo"}, 15000, &result)) return false;
+    }
+    if (nodeVersion() != COOL_NODE_VERSION) return false;
     if (!run(cli, {"getblockchaininfo"}, 15000, &result)
         || QJsonDocument::fromJson(result).object().value("chain").toString() != "main") return false;
     // Installs from earlier builds have no peers configured. Connect them without
@@ -177,7 +192,7 @@ int main(int argc, char *argv[])
 
 #ifdef Q_OS_MACOS
     if (!prepareMacWallet()) {
-        QMessageBox::critical(nullptr, "CoolWallet", "Could not start or connect to the Cool Coin v27.3.3 node and existing wallet. Check the local data folder and RPC port. No wallet was replaced.");
+        QMessageBox::critical(nullptr, "CoolWallet", "Could not start or connect to the Cool Coin v27.3.4 node and existing wallet. Check the local data folder and RPC port. No wallet was replaced.");
         return 1;
     }
 #endif

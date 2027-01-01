@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - build/v27.3.4
       - prepare/v27.3.3-rc4-windows
     tags:
       - "v*"

@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $root = (Resolve-Path "$PSScriptRoot/..").Path
-$temp = Join-Path $env:RUNNER_TEMP ("CoolWallet RC4 Windows " + [Guid]::NewGuid())
+$temp = Join-Path $env:RUNNER_TEMP ("CoolWallet v27.3.4 Windows " + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $temp | Out-Null
 $node = $null
 $gui = $null
@@ -51,7 +51,7 @@ rpcport=$port
     $chain = Rpc -rpcwait -rpcwaittimeout=120 getblockchaininfo | ConvertFrom-Json
     if ($chain.chain -ne 'regtest') { throw 'Not isolated regtest' }
     $net = Rpc getnetworkinfo | ConvertFrom-Json
-    if ($net.networkactive -or $net.connections -ne 0 -or $net.version -ne 270303) { throw 'Unexpected network state' }
+    if ($net.networkactive -or $net.connections -ne 0 -or $net.version -ne 270304) { throw 'Unexpected network state' }
     Rpc createwallet coolwallet | Out-Null
     $addr = (Rpc -rpcwallet=coolwallet getnewaddress "" legacy)
     $blocks = @(Rpc generatetoaddress 101 $addr | ConvertFrom-Json)
@@ -75,7 +75,29 @@ rpcport=$port
     Start-Sleep -Seconds 20
     $gui.Refresh()
     if ($gui.HasExited) { throw "GUI exited: $($gui.ExitCode)" }
-    Write-Host 'WINDOWS RC4 NATIVE PACKAGE RUNTIME PASS: regtest generation, transaction confirmation, backup restoration, GUI startup, CPUminer executable'
+    Stop-Process -Id $gui.Id
+    Rpc stop | Out-Null
+    if (-not $node.WaitForExit(60000)) { throw 'Test node did not stop' }
+
+    # Start exactly as a new user does, on the real network.
+    Remove-Item Env:COOLCOIN_CLI, Env:COOLCOIN_DATADIR, Env:COOLCOIN_CONF, Env:COOLCOIN_WALLET
+    Start-Process -FilePath "$app/START-COOLWALLET.bat" -WorkingDirectory $app
+    $live = @("-datadir=$app\data", "-conf=$app\data\coolcoin.conf")
+    $height = 0
+    for ($i = 0; $i -lt 360 -and $height -lt 41212; $i++) {
+        Start-Sleep -Seconds 5
+        $out = & $cli @live getblockcount 2>$null
+        if ($LASTEXITCODE -eq 0) { $height = [int]$out }
+    }
+    Write-Host "First start reached main network block $height"
+    if ($height -lt 41212) { Get-Content "$app/data/debug.log" -Tail 40; throw 'Did not sync' }
+    if ((& $cli @live getblockhash 41212) -ne '00000000017f8e9b22db2088936f1bb9e10c34a8a05e2a4e243f648a1adf12c2') { throw 'Wrong chain' }
+    if (-not ((& $cli @live listwallets | Out-String) -match 'coolwallet')) { throw 'No wallet created' }
+    if (-not (Get-Process CoolWallet -ErrorAction SilentlyContinue)) { throw 'GUI not running' }
+    Get-Process CoolWallet | Stop-Process
+    & $cli @live stop | Out-Null
+    Start-Sleep -Seconds 15
+    Write-Host 'WINDOWS v27.3.4 NATIVE PACKAGE RUNTIME PASS: regtest generation, transaction confirmation, backup restoration, GUI startup, CPUminer executable'
 } finally {
     if ($gui -and -not $gui.HasExited) { Stop-Process -Id $gui.Id -ErrorAction SilentlyContinue }
     if ($node -and -not $node.HasExited) {

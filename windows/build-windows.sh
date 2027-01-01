@@ -130,8 +130,8 @@ WINDEPLOYQT="$(command -v windeployqt-qt5.exe 2>/dev/null || true)"
   --compiler-runtime \
   "$STAGE/CoolWallet.exe"
 
-cp -f "$ROOT/windows/START-COOLWALLET.bat" "$STAGE/START-COOLWALLET.bat"
-cp -f "$ROOT/windows/STOP-COOLWALLET.bat" "$STAGE/STOP-COOLWALLET.bat"
+sed 's/\r$//; s/$/\r/' "$ROOT/windows/START-COOLWALLET.bat" > "$STAGE/START-COOLWALLET.bat"
+sed 's/\r$//; s/$/\r/' "$ROOT/windows/STOP-COOLWALLET.bat" > "$STAGE/STOP-COOLWALLET.bat"
 cp -f "$ROOT/windows/README-WINDOWS.txt" "$STAGE/README-WINDOWS.txt"
 cp -f "$ROOT/COPYING" "$STAGE/COPYING"
 git -C "$ROOT" rev-parse HEAD > "$STAGE/SOURCE-COMMIT"

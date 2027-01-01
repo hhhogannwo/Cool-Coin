@@ -14,14 +14,14 @@ test -r "$APP/icons/CoolCoin-Icon.png"
 DESKTOP="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
 DESKTOP="${DESKTOP:-$HOME/Desktop}"
 test -d "$DESKTOP" || mkdir -p -- "$DESKTOP"
-SHORTCUT="$DESKTOP/CoolWallet-v27.3.3-RC4.desktop"
+SHORTCUT="$DESKTOP/CoolWallet-v27.3.4.desktop"
 
 (
   set -o noclobber
   cat > "$SHORTCUT" <<EOF
 [Desktop Entry]
 Type=Application
-Name=CoolWallet 27.3.3 RC4 - Galactic
+Name=CoolWallet 27.3.4
 Exec="$APP/START-COOLWALLET.sh"
 Path=$APP
 Icon=$APP/icons/CoolCoin-Icon.png

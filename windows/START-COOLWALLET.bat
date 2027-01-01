@@ -26,8 +26,8 @@ if %COUNT% GEQ 45 goto FAILED
 goto WAIT_RPC
 
 :RPC_READY
-"%CLI%" -datadir="%DATA%" -conf="%CONF%" getnetworkinfo | findstr /c:"270303" >nul
-if errorlevel 1 goto FAILED
+"%CLI%" -datadir="%DATA%" -conf="%CONF%" getnetworkinfo | findstr /c:"270304" >nul
+if errorlevel 1 goto OLD_NODE
 "%CLI%" -datadir="%DATA%" -conf="%CONF%" -rpcwallet=coolwallet getwalletinfo >nul 2>&1
 if not errorlevel 1 goto OPEN_GUI
 "%CLI%" -datadir="%DATA%" -conf="%CONF%" loadwallet coolwallet >nul 2>&1
@@ -46,6 +46,11 @@ set "COOLCOIN_CONF=%CONF%"
 set "COOLCOIN_WALLET=coolwallet"
 start "" "%GUI%"
 exit /b 0
+:OLD_NODE
+echo An older Cool Coin node is still running. Open the old CoolWallet folder,
+echo run STOP-COOLWALLET.bat there, wait one minute, then start this version again.
+pause
+exit /b 1
 :FAILED
 echo ERROR: Wallet could not start. Confirm the correct node, configuration and wallet. No existing wallet was replaced.
 pause

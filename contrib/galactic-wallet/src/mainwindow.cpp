@@ -4405,7 +4405,7 @@ MainWindow::MainWindow(QWidget* parent)
                             QString(
                                 "CoolWallet Support Information\n"
                                 "==============================\n"
-                                "Version: CoolCoin v27.1.0\n"
+                                "Version: CoolCoin v27.3.4\n"
                                 "Website: Cool-Coin.org\n"
                                 "RPC port: 6463\n"
                                 "Network port: 6464\n"
@@ -4543,7 +4543,7 @@ MainWindow::MainWindow(QWidget* parent)
 
                 QLabel* versionLabel =
                     new QLabel(
-                        "CoolWallet v27.3.3-dev",
+                        "CoolWallet v27.3.4",
                         &dialog
                     );
 
@@ -4583,7 +4583,7 @@ MainWindow::MainWindow(QWidget* parent)
                         "line-height:1.5;"
                         "margin-bottom:16px;"
                         "'>"
-                        "Cool Coin is a SHA-256 cryptocurrency designed for hybrid PoW/PoS consensus. PoS activation is planned at block 50,000. Cool Coin is a "
+                        "Cool Coin is a SHA-256 cryptocurrency secured by proof-of-work mining. Staking is not active. Cool Coin is a "
                         "cryptocurrency running on the Cool Chain."
                         "</div>"
 
@@ -4612,7 +4612,7 @@ MainWindow::MainWindow(QWidget* parent)
 
                         "<tr>"
                         "<td style='color:#a8bdd0;'>Consensus</td>"
-                        "<td>Hybrid SHA-256 PoW + PoS (Planned)</td></tr><tr><td>PoS Activation</td><td>Block 50,000</td></tr><tr><td>Minimum Stake</td><td>1,000 COOL</td></tr><tr><td>Maximum Effective Stake</td><td>250,000 COOL</td>"
+                        "<td>SHA-256 proof of work</td></tr><tr><td>Staking</td><td>Not active</td>"
                         "</tr>"
 
                         "<tr>"
@@ -4801,10 +4801,10 @@ MainWindow::MainWindow(QWidget* parent)
                         const QString details =
                             QString(
                                 "CoolWallet\n"
-                                "CoolWallet v27.3.3-dev\n"
+                                "CoolWallet v27.3.4\n"
                                 "Currency: Cool Coin (COOL)\n"
                                 "Blockchain: Cool Chain\n"
-                                "Consensus: Hybrid SHA-256 PoW + PoS (Planned)\nPoS Activation: Block 50,000\nMinimum Stake: 1,000 COOL\nMaximum Effective Stake: 250,000 COOL\n"
+                                "Consensus: SHA-256 proof of work\nStaking: Not active\n"
                                 "Maximum supply: 64,000,000 COOL\n"
                                 "Initial block reward: 64.00000000 COOL\n"
                                 "Halving interval: 500,000 blocks\n"
