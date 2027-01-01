@@ -6,7 +6,7 @@ case "$(uname -m)" in x86_64) ARCH=Intel;; arm64) ARCH=AppleSilicon;; *) exit 1;
 NAME="CoolWallet-macOS-$ARCH"
 JQ="$(command -v jq)"
 (cd "$ROOT/dist"; shasum -a 256 -c "SHA256SUMS-macOS-$ARCH.txt")
-TMP="$(mktemp -d "${RUNNER_TEMP:-/tmp}/CoolWallet macOS RC4.XXXXXX")"
+TMP="$(mktemp -d "${RUNNER_TEMP:-/tmp}/CoolWallet macOS v27.3.4.XXXXXX")"
 NODE=""
 GUI=""
 CLI=()
@@ -45,7 +45,7 @@ CLI=("$BIN/bin/coolcoin-cli" "-datadir=$DATA" "-conf=$CONF" "-rpcclienttimeout=1
 "$BIN/bin/coolcoind" "-datadir=$DATA" "-conf=$CONF" -daemon=0 > "$TMP/node.log" 2>&1 &
 NODE=$!
 "${CLI[@]}" -rpcwait -rpcwaittimeout=120 getblockchaininfo | "$JQ" -e '.chain == "regtest"' >/dev/null
-"${CLI[@]}" getnetworkinfo | "$JQ" -e '.version == 270303 and .networkactive == false and .connections == 0' >/dev/null
+"${CLI[@]}" getnetworkinfo | "$JQ" -e '.version == 270304 and .networkactive == false and .connections == 0' >/dev/null
 "${CLI[@]}" createwallet coolwallet >/dev/null
 ADDR="$("${CLI[@]}" -rpcwallet=coolwallet getnewaddress "" legacy)"
 "${CLI[@]}" generatetoaddress 101 "$ADDR" | "$JQ" -e 'length == 101' >/dev/null
@@ -97,4 +97,4 @@ if [[ "${CI:-}" == true ]]; then
     test ! -e "$BIN/data"
     codesign --verify --deep --strict "$APP"
 fi
-echo "MACOS RC4 NATIVE PACKAGE RUNTIME PASS: $ARCH regtest block generation, confirmation, wallet restoration, GUI startup and CPUminer executable"
+echo "MACOS v27.3.4 NATIVE PACKAGE RUNTIME PASS: $ARCH regtest block generation, confirmation, wallet restoration, GUI startup and CPUminer executable"

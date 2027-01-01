@@ -334,4 +334,25 @@ BOOST_AUTO_TEST_CASE(hybrid_pow_overflow_security)
         legacy.GetCompact());
 }
 
+BOOST_AUTO_TEST_CASE(coolcoin_mainnet_early_header_transitions)
+{
+    const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
+    const auto& params = chainParams->GetConsensus();
+
+    // Staking must stay off on mainnet until a coordinated upgrade.
+    BOOST_CHECK(!params.IsHybridActive(50000));
+    BOOST_CHECK(!params.IsHybridActive(1000000));
+
+    // Real mainnet retargets. The first wraps around 256 bits and must still
+    // be accepted, or new nodes cannot sync with a minimum chain work set.
+    BOOST_CHECK(PermittedDifficultyTransition(params, 2016, 0x207fffff, 0x1e0ccea5));
+    BOOST_CHECK(PermittedDifficultyTransition(params, 4032, 0x1e0ccea5, 0x1e0333a9));
+    BOOST_CHECK(PermittedDifficultyTransition(params, 10080, 0x1d333a80, 0x1d0ccea0));
+
+    // Normal limits still apply: too hard, too easy, and off-boundary changes.
+    BOOST_CHECK(!PermittedDifficultyTransition(params, 10080, 0x1d333a80, 0x1c0ccea0));
+    BOOST_CHECK(!PermittedDifficultyTransition(params, 10080, 0x1d333a80, 0x1e333a80));
+    BOOST_CHECK(!PermittedDifficultyTransition(params, 2015, 0x207fffff, 0x1e0ccea5));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

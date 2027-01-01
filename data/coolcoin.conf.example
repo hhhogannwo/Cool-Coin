@@ -12,6 +12,5 @@ port=6464
 
 zmqpubhashblock=tcp://127.0.0.1:28332
 
-addnode=10.0.0.26:6464
-addnode=10.0.0.37:6464
-addnode=10.0.0.106:6464
+addnode=pool.cool-coin.us.com:6464
+addnode=70.187.121.249:6464

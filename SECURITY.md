@@ -2,19 +2,14 @@
 
 ## Supported Versions
 
-See our website for versions of Bitcoin Core that are currently supported with
-security updates: https://www.Cool-Coin.orgen/lifecycle/#schedule
+Only the newest CoolWallet / Cool Coin release on the
+[releases page](https://github.com/hhhogannwo/Cool-Coin/releases) is supported.
 
 ## Reporting a Vulnerability
 
-To report security issues send an email to security@bitcoincore.org (not for support).
+Do not post exploit details, recovery words or private keys in a public issue.
+Open an [issue](https://github.com/hhhogannwo/Cool-Coin/issues) that only says you
+have a security report, and a maintainer will arrange a private channel.
 
-The following keys may be used to communicate sensitive information to developers:
-
-| Name | Fingerprint |
-|------|-------------|
-| Pieter Wuille | 133E AC17 9436 F14A 5CF1  B794 860F EB80 4E66 9320 |
-| Michael Ford | E777 299F C265 DD04 7930  70EB 944D 35F9 AC3D B76A |
-| Ava Chow | 1528 1230 0785 C964 44D3  334D 1756 5732 E08E 5E41 |
-
-You can import a key by running the following command with that individual’s fingerprint: `gpg --keyserver hkps://keys.openpgp.org --recv-keys "<fingerprint>"` Ensure that you put quotes around fingerprints containing spaces.
+Problems that also affect Bitcoin Core should be reported to the Bitcoin Core
+project as well.

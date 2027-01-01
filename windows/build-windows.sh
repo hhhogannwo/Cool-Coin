@@ -110,9 +110,8 @@ rpcbind=127.0.0.1
 rpcallowip=127.0.0.1
 rpcport=6463
 port=6464
-addnode=10.0.0.26:6464
-addnode=10.0.0.37:6464
-addnode=10.0.0.106:6464
+addnode=pool.cool-coin.us.com:6464
+addnode=70.187.121.249:6464
 EOF
 
 echo "== Validating Windows binaries =="

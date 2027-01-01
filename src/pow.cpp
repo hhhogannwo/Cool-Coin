@@ -121,6 +121,16 @@ bool PermittedDifficultyTransition(const Consensus::Params& params, int64_t heig
         arith_uint256 observed_new_target;
         observed_new_target.SetCompact(new_nbits);
 
+        // Cool Coin started at a near-maximum target, where the legacy retarget
+        // multiplication wraps around 256 bits (first at height 2016). The
+        // bounds below are meaningless there, so leave such headers to full
+        // validation. This is only a pre-check, not a consensus rule.
+        if (!params.signet_blocks && !params.IsHybridActive(height)) {
+            arith_uint256 old_target;
+            old_target.SetCompact(old_nbits);
+            if (old_target > ~arith_uint256{} / arith_uint256(largest_timespan)) return true;
+        }
+
         // Calculate the largest difficulty value possible:
         arith_uint256 largest_difficulty_target;
         largest_difficulty_target.SetCompact(old_nbits);

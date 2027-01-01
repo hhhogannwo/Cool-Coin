@@ -74,7 +74,7 @@ mkdir "$PACKAGE/miner-source"
 cp "$ARCHIVE" "$ROOT/macos/scripts/cpuminer-pkgconfig.patch" "$ROOT/macos/scripts/build-macos.sh" "$PACKAGE/miner-source/"
 cp -R "$MATERIALS/licenses/cpuminer" "$PACKAGE/miner-source/"
 cat > "$PACKAGE/README.txt" <<'README'
-CoolWallet v27.3.3 RC4 — native macOS testing candidate
+CoolWallet v27.3.4 — native macOS testing candidate
 
 Move CoolWallet.app to a user-writable permanent location and open it.
 A new local node and descriptor wallet are initialized if none exists in

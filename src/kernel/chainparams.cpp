@@ -75,7 +75,11 @@ public:
         consensus.signet_blocks = false;
         consensus.signet_challenge.clear();
         consensus.nSubsidyHalvingInterval = 500000;
-        consensus.nHybridActivationHeight = 50000;
+        // Hybrid PoS is NOT activated on mainnet. The release gates in
+        // doc/hybrid-pos-50000-release-gates.md are not met, and
+        // getblocktemplate does not give pools the validator payouts that
+        // the reward check requires. Set a height only in a coordinated upgrade.
+        consensus.nHybridActivationHeight = -1;
         consensus.script_flag_exceptions.emplace( // BIP16 exception
             uint256S("0x00000000000002dc756eebf4f49723ed8d30cc28a5f108eb94b1ba88ac4f9c22"), SCRIPT_VERIFY_NONE);
         consensus.script_flag_exceptions.emplace( // Taproot exception
@@ -105,7 +109,7 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TAPROOT].nTimeout = 1628640000; // August 11th, 2021
         consensus.vDeployments[Consensus::DEPLOYMENT_TAPROOT].min_activation_height = 709632; // Approximately November 12th, 2021
 
-        consensus.nMinimumChainWork = uint256S("0x00");
+        consensus.nMinimumChainWork = uint256S("0x0000000000000000000000000000000000000000000000000029d40cc43a39f0"); // 40000
         consensus.defaultAssumeValid = uint256S("0x00"); // 824000
 
         /**
@@ -119,8 +123,8 @@ public:
         pchMessageStart[3] = 0x99;
         nDefaultPort = 6464;
         nPruneAfterHeight = 100000;
-        m_assumed_blockchain_size = 600;
-        m_assumed_chain_state_size = 10;
+        m_assumed_blockchain_size = 1;
+        m_assumed_chain_state_size = 1;
 
         genesis = CreateGenesisBlock(1783608520, 1, 0x207fffff, 1, 64 * COIN);
         consensus.hashGenesisBlock = genesis.GetHash();
@@ -141,6 +145,8 @@ public:
 
         bech32_hrp = "cc";
 
+        vSeeds.clear();
+        vSeeds.emplace_back("pool.cool-coin.us.com.");
         vFixedSeeds = std::vector<uint8_t>(std::begin(chainparams_seed_main), std::end(chainparams_seed_main));
 
         fDefaultConsistencyChecks = false;
@@ -148,19 +154,10 @@ public:
 
         checkpointData = {
             {
-                { 11111, uint256S("0x0000000069e244f73d78e8fd29ba2fd2ed618bd6fa2ee92559f542fdb26e7c1d")},
-                { 33333, uint256S("0x000000002dd5588a74784eaa7ab0507a18ad16a236e7b1ce69f00d7ddfb5d0a6")},
-                { 74000, uint256S("0x0000000000573993a3c9e41ce34471c079dcf5f52a0e824a81e7f953b8661a20")},
-                {105000, uint256S("0x00000000000291ce28027faea320c8d2b054b2e0fe44a773f3eefb151d6bdc97")},
-                {134444, uint256S("0x00000000000005b12ffd4cd315cd34ffd4a594f430ac814c91184a0d42d2b0fe")},
-                {168000, uint256S("0x000000000000099e61ea72015e79632f216fe6cb33d7899acb35b75c8303b763")},
-                {193000, uint256S("0x000000000000059f452a5f7340de6682a977387c17010ff6e6c3bd83ca8b1317")},
-                {210000, uint256S("0x000000000000048b95347e83192f69cf0366076336c639f9b7228e9ba171342e")},
-                {216116, uint256S("0x00000000000001b4f4b433e81ee46494af945cf96014816a4e2370f11b23df4e")},
-                {225430, uint256S("0x00000000000001c108384350f74090433e7fcf79a606b8e797f065b130575932")},
-                {250000, uint256S("0x000000000000003887df1f29024b06fc2200b55f8af8f35453d7be294df2d214")},
-                {279000, uint256S("0x0000000000000001ae8c72a0b0c301f67e3afca10e819efa9041e458e9bd7e40")},
-                {295000, uint256S("0x00000000000000004d9b4ef50f0f9d686fd69db2e03af35a100370c64632a983")},
+                { 10000, uint256S("0x00000000eb446cc21194e30d77983fff58ac32d519cc382c2ae4d9b67885638e")},
+                { 22045, uint256S("0x0000000000aa99581b898733aa84d33acfa2800d157c0d10bdd70235121499a8")},
+                { 30000, uint256S("0x00000000010754a275ff0479cfa4870d75535a44a487a6cf474cc7659e38a8e3")},
+                { 40000, uint256S("0x00000000018cd03acaf4dadf0caf33cc2b77996cfd84f92f2c724f3e708177fa")},
             }
         };
 
@@ -169,10 +166,10 @@ public:
         };
 
         chainTxData = ChainTxData{
-            // Data from RPC: getchaintxstats 4096 000000000000000000026811d149d4d261995ec5b3f64f439a0a10e1a464af9a
-            .nTime    = 1704194835,
-            .nTxCount = 946728933,
-            .dTxRate  = 6.569290261471664,
+            // Data from RPC: getchaintxstats 2016 00000000018cd03acaf4dadf0caf33cc2b77996cfd84f92f2c724f3e708177fa
+            .nTime    = 1797723433,
+            .nTxCount = 41545,
+            .dTxRate  = 0.001676026420694271,
         };
     }
 };
@@ -243,7 +240,6 @@ public:
 
         bech32_hrp = "tb";
 
-        vFixedSeeds = std::vector<uint8_t>(std::begin(chainparams_seed_test), std::end(chainparams_seed_test));
 
         fDefaultConsistencyChecks = false;
         m_is_mockable_chain = false;
