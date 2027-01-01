@@ -392,6 +392,7 @@ BASE_SCRIPTS = [
     'feature_config_args.py',
     'feature_presegwit_node_upgrade.py',
     'feature_settings.py',
+    'feature_staking.py',
     'rpc_getdescriptorinfo.py',
     'rpc_mempool_info.py',
     'rpc_help.py',
@@ -410,6 +411,7 @@ ALL_SCRIPTS = EXTENDED_SCRIPTS + BASE_SCRIPTS
 NON_SCRIPTS = [
     # These are python files that live in the functional tests directory, but are not test scripts.
     "combine_logs.py",
+    "phone_api.py",
     "create_cache.py",
     "test_runner.py",
 ]

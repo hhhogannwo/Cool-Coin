@@ -119,70 +119,20 @@ inline bool PrepareHybridDisconnect(
 }
 
 
-// Calculate rewards from the authenticated parent state.
-// Newly registered stakes cannot earn rewards retroactively.
-inline bool BuildHybridRewardPlan(
-    const Consensus::Params& params,
-    int height,
-    const HeightStakeSnapshot& previous,
-    SubsidySplit& split,
-    ValidatorPaymentPlan& plan)
-{
-    if (height <= 0 ||
-        !params.IsHybridActive(height) ||
-        params.nSubsidyHalvingInterval <= 0)
-        return false;
-
-    HeightStakeLedger ledger;
-
-    if (previous.initialized) {
-        if (previous.height != height - 1 ||
-            !ledger.Restore(previous))
-            return false;
-    } else {
-        if (params.IsHybridActive(height - 1) ||
-            !previous.tip.IsNull() ||
-            previous.height != 0 ||
-            !previous.bonds.empty() ||
-            !previous.claims.empty())
-            return false;
-    }
-
-    const auto candidate_split = ProposedSubsidySplit(
-        height,
-        params.nSubsidyHalvingInterval,
-        params.nHybridActivationHeight);
-
-    const auto allocation = AllocateLedgerRewards(
-        ledger, candidate_split.pos);
-
-    const auto candidate_plan = BuildValidatorPaymentPlan(
-        allocation, candidate_split.pos);
-
-    if (!candidate_plan.valid)
-        return false;
-
-    split = candidate_split;
-    plan = candidate_plan;
-    return true;
-}
-
+// The miner may claim only the proof-of-work share and fees. The staking share
+// is credited in the ledger, so ordinary pools and miners need no changes and
+// cannot withhold it from stakers.
 inline bool CheckHybridBlockRewards(
     const Consensus::Params& params,
     int height,
-    const HeightStakeSnapshot& previous,
     const CTransaction& coinbase,
     CAmount fees)
 {
-    SubsidySplit split;
-    ValidatorPaymentPlan plan;
-
-    if (!BuildHybridRewardPlan(
-            params, height, previous, split, plan))
+    if (!params.IsHybridActive(height) || !coinbase.IsCoinBase() || !MoneyRange(fees))
         return false;
-
-    return VerifyValidatorCoinbasePayments(
-        coinbase, plan, split.pow, split.pos, fees);
+    const auto split = ProposedSubsidySplit(
+        height, params.nSubsidyHalvingInterval, params.nHybridActivationHeight);
+    return coinbase.GetValueOut() <= split.pow + fees;
 }
 
 

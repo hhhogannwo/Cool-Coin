@@ -6,6 +6,7 @@
 #define COOLCOIN_CONSENSUS_HYBRID_HEIGHT_LEDGER_H
 
 #include <consensus/hybrid_lifecycle.h>
+#include <consensus/hybrid_reward_math.h>
 #include <consensus/hybrid_state_undo.h>
 #include <cstdint>
 #include <map>
@@ -21,6 +22,8 @@ struct HeightBond {
     uint32_t eligible_height{0};
     uint32_t withdraw_height{0};
     CAmount committed{0};
+    // Rewards earned so far. Paid only by the WITHDRAW transaction.
+    CAmount accrued{0};
 
     SERIALIZE_METHODS(HeightBond, obj)
     {
@@ -30,7 +33,8 @@ struct HeightBond {
             phase,
             obj.eligible_height,
             obj.withdraw_height,
-            obj.committed);
+            obj.committed,
+            obj.accrued);
         if constexpr (std::is_same_v<Operation, ActionUnserialize>) {
             if (phase > static_cast<uint8_t>(BondPhase::EXIT_PENDING)) {
                 throw std::ios_base::failure("Invalid hybrid bond phase");
@@ -39,6 +43,18 @@ struct HeightBond {
         }
     }
 };
+
+// Plain-language state of a stake for RPC and wallet displays.
+inline const char* StakeStatus(const HeightBond& bond, uint32_t next_height)
+{
+    switch (bond.phase) {
+    case BondPhase::PENDING: return "starting";
+    case BondPhase::BONDED: return "earning";
+    case BondPhase::EXIT_PENDING: break;
+    }
+    return next_height >= bond.withdraw_height ? "withdrawable" : "stopping";
+}
+
 struct HeightBlockUndo {
     uint256 previous_tip;
     uint256 block;
@@ -84,7 +100,8 @@ class HeightStakeLedger {
 public:
     // Height zero may be used as the first fixture block.
     bool Apply(const uint256& parent, const uint256& block, uint32_t height,
-               const std::vector<StakeEvent>& events, HeightBlockUndo& undo)
+               const std::vector<StakeEvent>& events, HeightBlockUndo& undo,
+               CAmount pos_budget = 0)
     {
         if (block.IsNull() || block == parent || parent != tip_) return false;
         if (initialized_ && (height != last_height_ + 1 || last_height_ == UINT32_MAX)) return false;
@@ -129,6 +146,23 @@ public:
             default:
                 return false;
             }
+        }
+        // Credit this block's staking subsidy to everyone who was bonded in the
+        // parent state. New bonds cannot earn retroactively.
+        std::vector<std::string> earners;
+        std::vector<CAmount> weights;
+        for (const auto& [id, bond] : bonds_) {
+            if (bond.phase != BondPhase::BONDED) continue;
+            earners.push_back(id);
+            weights.push_back(bond.committed);
+        }
+        const auto rewards = AllocateRewards(weights, pos_budget);
+        if (!rewards.valid) return false;
+        for (size_t i = 0; i < earners.size(); ++i) {
+            // A bonded stake must exit before it can withdraw, so it still exists.
+            auto& bond = bonds.at(earners[i]);
+            if (bond.accrued > MAX_MONEY - rewards.entries[i].reward) return false;
+            bond.accrued += rewards.entries[i].reward;
         }
         // Eligibility changes by block height even when there are no events.
         for (auto& [id, bond] : bonds) {
@@ -213,6 +247,8 @@ public:
                 bond.outpoint.txid.IsNull() ||
                 bond.committed < MINIMUM_STAKE ||
                 bond.committed > MAX_MONEY ||
+                bond.accrued < 0 || bond.accrued > MAX_MONEY ||
+                (bond.phase == BondPhase::PENDING && bond.accrued != 0) ||
                 !derived.insert(bond.outpoint).second)
                 return false;
 

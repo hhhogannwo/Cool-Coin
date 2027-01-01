@@ -8,6 +8,7 @@
 #include <chain.h>
 #include <chainparams.h>
 #include <common/args.h>
+#include <consensus/hybrid_chainstate_commit.h>
 #include <deploymentstatus.h>
 #include <external_signer.h>
 #include <index/blockfilterindex.h>
@@ -528,6 +529,16 @@ public:
     {
         LOCK(::cs_main);
         return Assert(chainman().ActiveChain()[height])->GetBlockHash();
+    }
+    bool getStakes(Consensus::Hybrid::HeightStakeSnapshot& snapshot, int& next_height) override
+    {
+        LOCK(::cs_main);
+        auto& chainstate = chainman().ActiveChainstate();
+        const CBlockIndex* tip = chainstate.m_chain.Tip();
+        if (!tip) return false;
+        next_height = tip->nHeight + 1;
+        return Consensus::Hybrid::LoadHybridMiningSnapshot(
+            chainstate.CoinsDB(), chainman().GetConsensus(), tip->GetBlockHash(), next_height, snapshot);
     }
     bool haveBlockOnDisk(int height) override
     {

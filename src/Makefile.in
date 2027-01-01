@@ -851,16 +851,17 @@ am__libbitcoin_wallet_a_SOURCES_DIST = wallet/coincontrol.cpp \
 	wallet/load.cpp wallet/receive.cpp wallet/rpc/addresses.cpp \
 	wallet/rpc/backup.cpp wallet/rpc/coins.cpp \
 	wallet/rpc/encrypt.cpp wallet/rpc/spend.cpp \
-	wallet/rpc/signmessage.cpp wallet/rpc/transactions.cpp \
-	wallet/rpc/util.cpp wallet/rpc/wallet.cpp \
-	wallet/scriptpubkeyman.cpp wallet/spend.cpp \
-	wallet/transaction.cpp wallet/wallet.cpp wallet/walletdb.cpp \
-	wallet/walletutil.cpp wallet/coinselection.cpp addresstype.h \
-	addrdb.h addrman.h addrman_impl.h attributes.h banman.h \
-	base58.h bech32.h bip324.h blockencodings.h blockfilter.h \
-	chain.h chainparams.h chainparamsbase.h chainparamsseeds.h \
-	checkqueue.h clientversion.h coins.h common/args.h \
-	common/bloom.h common/init.h common/run_command.h common/url.h \
+	wallet/rpc/staking.cpp wallet/rpc/signmessage.cpp \
+	wallet/rpc/transactions.cpp wallet/rpc/util.cpp \
+	wallet/rpc/wallet.cpp wallet/scriptpubkeyman.cpp \
+	wallet/spend.cpp wallet/transaction.cpp wallet/wallet.cpp \
+	wallet/walletdb.cpp wallet/walletutil.cpp \
+	wallet/coinselection.cpp addresstype.h addrdb.h addrman.h \
+	addrman_impl.h attributes.h banman.h base58.h bech32.h \
+	bip324.h blockencodings.h blockfilter.h chain.h chainparams.h \
+	chainparamsbase.h chainparamsseeds.h checkqueue.h \
+	clientversion.h coins.h common/args.h common/bloom.h \
+	common/init.h common/run_command.h common/url.h \
 	compat/assumptions.h compat/byteswap.h compat/compat.h \
 	compat/cpuid.h compat/endian.h common/settings.h \
 	common/system.h compressor.h consensus/consensus.h \
@@ -957,6 +958,7 @@ am_libbitcoin_wallet_a_OBJECTS =  \
 	wallet/rpc/libbitcoin_wallet_a-coins.$(OBJEXT) \
 	wallet/rpc/libbitcoin_wallet_a-encrypt.$(OBJEXT) \
 	wallet/rpc/libbitcoin_wallet_a-spend.$(OBJEXT) \
+	wallet/rpc/libbitcoin_wallet_a-staking.$(OBJEXT) \
 	wallet/rpc/libbitcoin_wallet_a-signmessage.$(OBJEXT) \
 	wallet/rpc/libbitcoin_wallet_a-transactions.$(OBJEXT) \
 	wallet/rpc/libbitcoin_wallet_a-util.$(OBJEXT) \
@@ -3389,6 +3391,7 @@ am__depfiles_remade =  \
 	wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-encrypt.Po \
 	wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-signmessage.Po \
 	wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-spend.Po \
+	wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-staking.Po \
 	wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-transactions.Po \
 	wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-util.Po \
 	wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-wallet.Po \
@@ -4481,12 +4484,13 @@ libbitcoin_wallet_a_SOURCES = wallet/coincontrol.cpp \
 	wallet/load.cpp wallet/receive.cpp wallet/rpc/addresses.cpp \
 	wallet/rpc/backup.cpp wallet/rpc/coins.cpp \
 	wallet/rpc/encrypt.cpp wallet/rpc/spend.cpp \
-	wallet/rpc/signmessage.cpp wallet/rpc/transactions.cpp \
-	wallet/rpc/util.cpp wallet/rpc/wallet.cpp \
-	wallet/scriptpubkeyman.cpp wallet/spend.cpp \
-	wallet/transaction.cpp wallet/wallet.cpp wallet/walletdb.cpp \
-	wallet/walletutil.cpp wallet/coinselection.cpp \
-	$(BITCOIN_CORE_H) $(am__append_15) $(am__append_16)
+	wallet/rpc/staking.cpp wallet/rpc/signmessage.cpp \
+	wallet/rpc/transactions.cpp wallet/rpc/util.cpp \
+	wallet/rpc/wallet.cpp wallet/scriptpubkeyman.cpp \
+	wallet/spend.cpp wallet/transaction.cpp wallet/wallet.cpp \
+	wallet/walletdb.cpp wallet/walletutil.cpp \
+	wallet/coinselection.cpp $(BITCOIN_CORE_H) $(am__append_15) \
+	$(am__append_16)
 #
 
 # wallet tool #
@@ -6559,6 +6563,9 @@ wallet/rpc/libbitcoin_wallet_a-encrypt.$(OBJEXT):  \
 	wallet/rpc/$(am__dirstamp) \
 	wallet/rpc/$(DEPDIR)/$(am__dirstamp)
 wallet/rpc/libbitcoin_wallet_a-spend.$(OBJEXT):  \
+	wallet/rpc/$(am__dirstamp) \
+	wallet/rpc/$(DEPDIR)/$(am__dirstamp)
+wallet/rpc/libbitcoin_wallet_a-staking.$(OBJEXT):  \
 	wallet/rpc/$(am__dirstamp) \
 	wallet/rpc/$(DEPDIR)/$(am__dirstamp)
 wallet/rpc/libbitcoin_wallet_a-signmessage.$(OBJEXT):  \
@@ -9080,6 +9087,7 @@ distclean-compile:
 @AMDEP_TRUE@@am__include@ @am__quote@wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-encrypt.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-signmessage.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-spend.Po@am__quote@ # am--include-marker
+@AMDEP_TRUE@@am__include@ @am__quote@wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-staking.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-transactions.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-util.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-wallet.Po@am__quote@ # am--include-marker
@@ -12237,6 +12245,20 @@ wallet/rpc/libbitcoin_wallet_a-spend.obj: wallet/rpc/spend.cpp
 @AMDEP_TRUE@@am__fastdepCXX_FALSE@	$(AM_V_CXX)source='wallet/rpc/spend.cpp' object='wallet/rpc/libbitcoin_wallet_a-spend.obj' libtool=no @AMDEPBACKSLASH@
 @AMDEP_TRUE@@am__fastdepCXX_FALSE@	DEPDIR=$(DEPDIR) $(CXXDEPMODE) $(depcomp) @AMDEPBACKSLASH@
 @am__fastdepCXX_FALSE@	$(AM_V_CXX@am__nodep@)$(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(libbitcoin_wallet_a_CPPFLAGS) $(CPPFLAGS) $(libbitcoin_wallet_a_CXXFLAGS) $(CXXFLAGS) -c -o wallet/rpc/libbitcoin_wallet_a-spend.obj `if test -f 'wallet/rpc/spend.cpp'; then $(CYGPATH_W) 'wallet/rpc/spend.cpp'; else $(CYGPATH_W) '$(srcdir)/wallet/rpc/spend.cpp'; fi`
+
+wallet/rpc/libbitcoin_wallet_a-staking.o: wallet/rpc/staking.cpp
+@am__fastdepCXX_TRUE@	$(AM_V_CXX)$(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(libbitcoin_wallet_a_CPPFLAGS) $(CPPFLAGS) $(libbitcoin_wallet_a_CXXFLAGS) $(CXXFLAGS) -MT wallet/rpc/libbitcoin_wallet_a-staking.o -MD -MP -MF wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-staking.Tpo -c -o wallet/rpc/libbitcoin_wallet_a-staking.o `test -f 'wallet/rpc/staking.cpp' || echo '$(srcdir)/'`wallet/rpc/staking.cpp
+@am__fastdepCXX_TRUE@	$(AM_V_at)$(am__mv) wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-staking.Tpo wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-staking.Po
+@AMDEP_TRUE@@am__fastdepCXX_FALSE@	$(AM_V_CXX)source='wallet/rpc/staking.cpp' object='wallet/rpc/libbitcoin_wallet_a-staking.o' libtool=no @AMDEPBACKSLASH@
+@AMDEP_TRUE@@am__fastdepCXX_FALSE@	DEPDIR=$(DEPDIR) $(CXXDEPMODE) $(depcomp) @AMDEPBACKSLASH@
+@am__fastdepCXX_FALSE@	$(AM_V_CXX@am__nodep@)$(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(libbitcoin_wallet_a_CPPFLAGS) $(CPPFLAGS) $(libbitcoin_wallet_a_CXXFLAGS) $(CXXFLAGS) -c -o wallet/rpc/libbitcoin_wallet_a-staking.o `test -f 'wallet/rpc/staking.cpp' || echo '$(srcdir)/'`wallet/rpc/staking.cpp
+
+wallet/rpc/libbitcoin_wallet_a-staking.obj: wallet/rpc/staking.cpp
+@am__fastdepCXX_TRUE@	$(AM_V_CXX)$(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(libbitcoin_wallet_a_CPPFLAGS) $(CPPFLAGS) $(libbitcoin_wallet_a_CXXFLAGS) $(CXXFLAGS) -MT wallet/rpc/libbitcoin_wallet_a-staking.obj -MD -MP -MF wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-staking.Tpo -c -o wallet/rpc/libbitcoin_wallet_a-staking.obj `if test -f 'wallet/rpc/staking.cpp'; then $(CYGPATH_W) 'wallet/rpc/staking.cpp'; else $(CYGPATH_W) '$(srcdir)/wallet/rpc/staking.cpp'; fi`
+@am__fastdepCXX_TRUE@	$(AM_V_at)$(am__mv) wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-staking.Tpo wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-staking.Po
+@AMDEP_TRUE@@am__fastdepCXX_FALSE@	$(AM_V_CXX)source='wallet/rpc/staking.cpp' object='wallet/rpc/libbitcoin_wallet_a-staking.obj' libtool=no @AMDEPBACKSLASH@
+@AMDEP_TRUE@@am__fastdepCXX_FALSE@	DEPDIR=$(DEPDIR) $(CXXDEPMODE) $(depcomp) @AMDEPBACKSLASH@
+@am__fastdepCXX_FALSE@	$(AM_V_CXX@am__nodep@)$(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(libbitcoin_wallet_a_CPPFLAGS) $(CPPFLAGS) $(libbitcoin_wallet_a_CXXFLAGS) $(CXXFLAGS) -c -o wallet/rpc/libbitcoin_wallet_a-staking.obj `if test -f 'wallet/rpc/staking.cpp'; then $(CYGPATH_W) 'wallet/rpc/staking.cpp'; else $(CYGPATH_W) '$(srcdir)/wallet/rpc/staking.cpp'; fi`
 
 wallet/rpc/libbitcoin_wallet_a-signmessage.o: wallet/rpc/signmessage.cpp
 @am__fastdepCXX_TRUE@	$(AM_V_CXX)$(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(libbitcoin_wallet_a_CPPFLAGS) $(CPPFLAGS) $(libbitcoin_wallet_a_CXXFLAGS) $(CXXFLAGS) -MT wallet/rpc/libbitcoin_wallet_a-signmessage.o -MD -MP -MF wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-signmessage.Tpo -c -o wallet/rpc/libbitcoin_wallet_a-signmessage.o `test -f 'wallet/rpc/signmessage.cpp' || echo '$(srcdir)/'`wallet/rpc/signmessage.cpp
@@ -21873,6 +21895,7 @@ distclean: distclean-recursive
 	-rm -f wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-encrypt.Po
 	-rm -f wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-signmessage.Po
 	-rm -f wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-spend.Po
+	-rm -f wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-staking.Po
 	-rm -f wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-transactions.Po
 	-rm -f wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-util.Po
 	-rm -f wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-wallet.Po
@@ -22808,6 +22831,7 @@ maintainer-clean: maintainer-clean-recursive
 	-rm -f wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-encrypt.Po
 	-rm -f wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-signmessage.Po
 	-rm -f wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-spend.Po
+	-rm -f wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-staking.Po
 	-rm -f wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-transactions.Po
 	-rm -f wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-util.Po
 	-rm -f wallet/rpc/$(DEPDIR)/libbitcoin_wallet_a-wallet.Po

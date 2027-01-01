@@ -26,6 +26,12 @@ inline void AppendLE64(std::vector<unsigned char>& out, uint64_t value)
     for (int i = 0; i < 8; ++i) out.push_back(static_cast<unsigned char>(value >> (8 * i)));
 }
 
+// Height committed to by BOND and EXIT signatures. Signing the exact inclusion
+// height made a request expire whenever a block arrived first. It is not needed
+// against replay: the signature already commits to the transaction's inputs,
+// which can be spent only once.
+inline constexpr uint32_t STAKE_DIGEST_HEIGHT = 0;
+
 // Construct the message that a registering validator must sign.
 // chain_genesis distinguishes mainnet and other CoolCoin chains;
 // stake_txid, vout, amount, and nonce bind a signature to one application.

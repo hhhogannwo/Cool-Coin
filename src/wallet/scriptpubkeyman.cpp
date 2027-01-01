@@ -625,6 +625,27 @@ SigningResult LegacyScriptPubKeyMan::SignMessage(const std::string& message, con
     return SigningResult::SIGNING_FAILED;
 }
 
+static SigningResult SignStakeDigestWithKey(const CKey& key, const uint256& digest, CPubKey& pubkey, std::vector<unsigned char>& sig)
+{
+    pubkey = key.GetPubKey();
+    return pubkey.IsCompressed() && key.Sign(digest, sig) ? SigningResult::OK : SigningResult::SIGNING_FAILED;
+}
+
+SigningResult LegacyScriptPubKeyMan::SignStakeDigest(const uint256& digest, const WitnessV0KeyHash& owner, CPubKey& pubkey, std::vector<unsigned char>& sig) const
+{
+    CKey key;
+    if (!GetKey(ToKeyID(owner), key)) return SigningResult::PRIVATE_KEY_NOT_AVAILABLE;
+    return SignStakeDigestWithKey(key, digest, pubkey, sig);
+}
+
+SigningResult DescriptorScriptPubKeyMan::SignStakeDigest(const uint256& digest, const WitnessV0KeyHash& owner, CPubKey& pubkey, std::vector<unsigned char>& sig) const
+{
+    const auto keys = GetSigningProvider(GetScriptForDestination(owner), true);
+    CKey key;
+    if (!keys || !keys->GetKey(ToKeyID(owner), key)) return SigningResult::PRIVATE_KEY_NOT_AVAILABLE;
+    return SignStakeDigestWithKey(key, digest, pubkey, sig);
+}
+
 TransactionError LegacyScriptPubKeyMan::FillPSBT(PartiallySignedTransaction& psbtx, const PrecomputedTransactionData& txdata, int sighash_type, bool sign, bool bip32derivs, int* n_signed, bool finalize) const
 {
     if (n_signed) {

@@ -32,6 +32,7 @@ enum class ChainstateRole;
 struct bilingual_str;
 struct CBlockLocator;
 struct FeeCalculation;
+namespace Consensus::Hybrid { struct HeightStakeSnapshot; }
 namespace node {
 struct NodeContext;
 } // namespace node
@@ -132,6 +133,10 @@ public:
 
     //! Get block hash. Height must be valid or this function will abort.
     virtual uint256 getBlockHash(int height) = 0;
+
+    //! Staking state at the tip. Returns false if staking is not active for
+    //! the next block or the state is unavailable.
+    virtual bool getStakes(Consensus::Hybrid::HeightStakeSnapshot& snapshot, int& next_height) = 0;
 
     //! Check that the block is available on disk (i.e. has not been
     //! pruned), and contains transactions.

@@ -7,6 +7,7 @@
 
 #include <consensus/params.h>
 #include <consensus/hybrid_height_ledger.h>
+#include <consensus/hybrid_subsidy_schedule.h>
 #include <vector>
 
 namespace Consensus::Hybrid {
@@ -34,6 +35,9 @@ inline bool ApplyHybridTransition(
         return false;
 
     const auto current = ledger.Snapshot();
+    const CAmount pos_budget = ProposedSubsidySplit(
+        height, params.nSubsidyHalvingInterval,
+        params.nHybridActivationHeight).pos;
 
     if (height == params.nHybridActivationHeight) {
         if (current.initialized ||
@@ -43,7 +47,7 @@ inline bool ApplyHybridTransition(
             return false;
 
         return ledger.Apply(
-            uint256{}, block, height, events, undo);
+            uint256{}, block, height, events, undo, pos_budget);
     }
 
     if (!current.initialized ||
@@ -52,7 +56,7 @@ inline bool ApplyHybridTransition(
         return false;
 
     return ledger.Apply(
-        trusted_parent, block, height, events, undo);
+        trusted_parent, block, height, events, undo, pos_budget);
 }
 
 } // namespace Consensus::Hybrid

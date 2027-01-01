@@ -116,6 +116,7 @@ const std::vector<std::string> RPC_COMMANDS_SAFE_FOR_FUZZING{
     "getblock",
     "getblockchaininfo",
     "getblockcount",
+    "getstakinginfo",
     "getblockfilter",
     "getblockfrompeer", // when no peers are connected, no p2p message is sent
     "getblockhash",

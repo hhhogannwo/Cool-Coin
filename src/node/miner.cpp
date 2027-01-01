@@ -160,59 +160,11 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     if (chainparams.GetConsensus().IsHybridActive(nHeight)) {
         using namespace Consensus::Hybrid;
 
-        HeightStakeSnapshot previous;
-        SubsidySplit split;
-        ValidatorPaymentPlan plan;
-
-        // Persist the legacy parent before hybrid activation.
-        if (!chainparams.GetConsensus().IsHybridActive(nHeight - 1)) {
-            m_chainstate.ForceFlushStateToDisk();
-        }
-
-        if (!LoadHybridMiningSnapshot(
-                m_chainstate.CoinsDB(),
-                chainparams.GetConsensus(),
-                pindexPrev->GetBlockHash(),
-                nHeight,
-                previous)) {
-            throw std::runtime_error(
-                "Hybrid mining parent state unavailable");
-        }
-
-        if (!BuildHybridRewardPlan(
-                chainparams.GetConsensus(),
-                nHeight, previous, split, plan)) {
-            throw std::runtime_error(
-                "Failed to construct hybrid reward plan");
-        }
-
-        if (nFees < 0 ||
-            nFees > MAX_MONEY - split.total) {
-            throw std::runtime_error(
-                "Invalid hybrid mining fees");
-        }
-
-        coinbaseTx.vout[0].nValue = split.pow + nFees;
-
-        for (const auto& payment : plan.payments) {
-            if (payment.script == scriptPubKeyIn) {
-                throw std::runtime_error(
-                    "Use a mining address distinct from validator payout addresses");
-            }
-
-            coinbaseTx.vout.emplace_back(
-                payment.amount, payment.script);
-        }
-
-        if (!CheckHybridBlockRewards(
-                chainparams.GetConsensus(),
-                nHeight,
-                previous,
-                CTransaction(coinbaseTx),
-                nFees)) {
-            throw std::runtime_error(
-                "Constructed hybrid coinbase failed reward validation");
-        }
+        // Only the proof-of-work share is payable here. Stakers are credited by
+        // consensus, so getblocktemplate's coinbasevalue is always spendable.
+        const auto& params = chainparams.GetConsensus();
+        coinbaseTx.vout[0].nValue = nFees + ProposedSubsidySplit(
+            nHeight, params.nSubsidyHalvingInterval, params.nHybridActivationHeight).pow;
     }
     coinbaseTx.vin[0].scriptSig = CScript() << nHeight << OP_0;
     pblock->vtx[0] = MakeTransactionRef(std::move(coinbaseTx));
@@ -381,6 +333,10 @@ void BlockAssembler::addPackageTxs(const CTxMemPool& mempool, int& nPackagesSele
     std::vector<CTransactionRef> selected_intents;
 
     if (hybrid_active) {
+        // Persist the legacy parent before hybrid activation.
+        if (!hybrid_params.IsHybridActive(nHeight - 1)) {
+            m_chainstate.ForceFlushStateToDisk();
+        }
         if (!LoadHybridMiningSnapshot(
                 m_chainstate.CoinsDB(),
                 hybrid_params,
@@ -415,6 +371,17 @@ void BlockAssembler::addPackageTxs(const CTxMemPool& mempool, int& nPackagesSele
 
             if (result == StakeIntentScanResult::ONE) {
                 intents.push_back(tx);
+
+                // The reward can change if the chain reorganizes after the
+                // withdrawal entered the mempool. Never template a stale one.
+                if (intent.intent == StakeIntent::WITHDRAW) {
+                    TxValidationState tx_state;
+                    CAmount fee{0};
+                    if (!Consensus::CheckTxInputs(*tx, tx_state, m_chainstate.CoinsTip(), nHeight, fee,
+                            StakeWithdrawCredit(*tx, hybrid_ledger, nHeight)) ||
+                        fee != entry->GetFee())
+                        return false;
+                }
 
                 if (intent.intent == StakeIntent::BOND &&
                     !bonds.insert(intent.outpoint).second)

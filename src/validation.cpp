@@ -842,7 +842,24 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     }
 
     // The mempool holds txs for the next block, so pass height+1 to CheckTxInputs
-    if (!Consensus::CheckTxInputs(tx, state, m_view, m_active_chainstate.m_chain.Height() + 1, ws.m_base_fees)) {
+    Consensus::Hybrid::HeightStakeSnapshot hybrid_previous;
+    CAmount stake_credit = 0;
+    if (hybrid_active) {
+        using namespace Consensus::Hybrid;
+        if (!LoadHybridMiningSnapshot(
+                m_active_chainstate.CoinsDB(), hybrid_params,
+                m_active_chainstate.m_chain.Tip()->GetBlockHash(),
+                hybrid_parent_height + 1, hybrid_previous)) {
+            return state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY,
+                                 "hybrid-parent-state-unavailable");
+        }
+        HeightStakeLedger ledger;
+        if (hybrid_previous.initialized && ledger.Restore(hybrid_previous)) {
+            stake_credit = StakeWithdrawCredit(tx, ledger, hybrid_parent_height + 1);
+        }
+    }
+
+    if (!Consensus::CheckTxInputs(tx, state, m_view, m_active_chainstate.m_chain.Height() + 1, ws.m_base_fees, stake_credit)) {
         return false; // state filled in by CheckTxInputs
     }
 
@@ -905,19 +922,6 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
 
         const auto* tip = m_active_chainstate.m_chain.Tip();
 
-        HeightStakeSnapshot previous;
-
-        if (!LoadHybridMiningSnapshot(
-                m_active_chainstate.CoinsDB(),
-                hybrid_params,
-                tip->GetBlockHash(),
-                hybrid_parent_height + 1,
-                previous)) {
-            return state.Invalid(
-                TxValidationResult::TX_MEMPOOL_POLICY,
-                "hybrid-parent-state-unavailable");
-        }
-
         // Validate against confirmed parent state only.
         // This temporary candidate is never committed to disk.
         CBlock candidate;
@@ -934,7 +938,7 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
                 hybrid_params.hashGenesisBlock,
                 hybrid_parent_height,
                 hybrid_parent_height + 1,
-                previous,
+                hybrid_previous,
                 transition)) {
             return state.Invalid(
                 TxValidationResult::TX_MEMPOOL_POLICY,
@@ -2287,6 +2291,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
 
 
     Consensus::Hybrid::HybridDBTransition reward_transition;
+    Consensus::Hybrid::HeightStakeLedger trusted_ledger;
 
     if (params.GetConsensus().IsHybridActive(pindex->nHeight)) {
         using namespace Consensus::Hybrid;
@@ -2296,8 +2301,9 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
         if (verification_stake) {
             previous = *verification_stake;
         } else {
-            if (CoinsDB().GetBestBlock() != hashPrevBlock ||
-                !LoadHybridMiningSnapshot(
+            // Checks that the saved state belongs to the parent, except at
+            // activation, when there is no staking state to load yet.
+            if (!LoadHybridMiningSnapshot(
                     CoinsDB(), params.GetConsensus(),
                     hashPrevBlock, pindex->nHeight,
                     previous)) {
@@ -2305,8 +2311,6 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
                     "Hybrid reward parent state unavailable");
             }
         }
-
-        HeightStakeLedger trusted_ledger;
 
         if (!CheckHybridDBConsistency(
                 params.GetConsensus(), previous,
@@ -2504,7 +2508,9 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
         {
             CAmount txfee = 0;
             TxValidationState tx_state;
-            if (!Consensus::CheckTxInputs(tx, tx_state, view, pindex->nHeight, txfee)) {
+            const CAmount stake_credit = params.GetConsensus().IsHybridActive(pindex->nHeight) ?
+                Consensus::Hybrid::StakeWithdrawCredit(tx, trusted_ledger, pindex->nHeight) : 0;
+            if (!Consensus::CheckTxInputs(tx, tx_state, view, pindex->nHeight, txfee, stake_credit)) {
                 // Any transaction validation failure in ConnectBlock is a block consensus failure
                 state.Invalid(BlockValidationResult::BLOCK_CONSENSUS,
                             tx_state.GetRejectReason(), tx_state.GetDebugMessage());
@@ -2575,7 +2581,6 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
         if (!Consensus::Hybrid::CheckHybridBlockRewards(
                 params.GetConsensus(),
                 pindex->nHeight,
-                reward_transition.previous,
                 *block.vtx[0],
                 nFees)) {
             return state.Invalid(
