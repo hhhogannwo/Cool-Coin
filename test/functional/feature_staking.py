@@ -229,6 +229,10 @@ class StakingTest(BitcoinTestFramework):
             pool.sendrawtransaction(good.serialize().hex())
         self.mine()
         assert w["txid"] in pool.getblock(pool.getbestblockhash())["tx"]
+        # Explorers read blocks this way. Rewards make this payment larger than what it spends.
+        paid = next(tx for tx in pool.getblock(pool.getbestblockhash(), 3)["tx"] if tx["txid"] == w["txid"])
+        assert "fee" not in paid
+        assert_equal(pool.getblockstats(pool.getbestblockhash())["txs"], 2)
         assert_equal(pool.getstakinginfo(d["address"])["stakes"], [])
         assert_equal(wallet.gettransaction(w["txid"])["confirmations"], 1)
         assert_greater_than(wallet.getbalance(), balance)
