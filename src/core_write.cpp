@@ -255,8 +255,12 @@ void TxToUniv(const CTransaction& tx, const uint256& block_hash, UniValue& entry
 
     if (have_undo) {
         const CAmount fee = amt_total_in - amt_total_out;
-        CHECK_NONFATAL(MoneyRange(fee));
-        entry.pushKV("fee", ValueFromAmount(fee));
+        // A staking withdrawal also pays out its rewards, so it can send more
+        // than it spends. Its fee cannot be worked out from the coins alone.
+        if (fee >= 0) {
+            CHECK_NONFATAL(MoneyRange(fee));
+            entry.pushKV("fee", ValueFromAmount(fee));
+        }
     }
 
     if (!block_hash.IsNull()) {
